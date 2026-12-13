@@ -26,6 +26,7 @@ if not exist frontend\dist\index.html (
   )
 )
 
-echo Think Robotics KG running at http://127.0.0.1:%PORT%
+echo SUTRA running at http://127.0.0.1:%PORT%
+if "%SUTRA_ADMIN_PASSWORD%"=="" echo Sign in as admin@sutra.local. On first start a password is generated into data\initial-admin-password.txt
 python -m uvicorn backend.main:app --host 127.0.0.1 --port %PORT%
 endlocal
