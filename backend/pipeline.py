@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -30,7 +29,7 @@ def all_quarters() -> list[str]:
     return [f"{y}-Q{q}" for y in (2025, 2026) for q in (1, 2, 3, 4)]
 
 
-def load_records(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def load_records(conn: db.Conn) -> list[dict[str, Any]]:
     rows = conn.execute("SELECT * FROM raw_records ORDER BY seq").fetchall()
     out = []
     for r in rows:
@@ -40,8 +39,8 @@ def load_records(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return out
 
 
-def load_decisions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM review_decisions ORDER BY id").fetchall()
+def load_decisions(conn: db.Conn) -> list[dict[str, Any]]:
+    rows = conn.execute("SELECT * FROM review_decisions WHERE revoked_at IS NULL ORDER BY id").fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -148,8 +147,49 @@ def build_account(account_id: int, kind: str, anchor: str, members: list[dict[st
     return acc
 
 
-def run_pipeline(conn: sqlite3.Connection) -> dict[str, Any]:
+# Golden-record fields a reviewer may correct, mapped to the lineage key they supersede.
+EDITABLE_FIELDS = {
+    "name": "display_name", "legal_name": "legal_name", "vertical": "vertical", "city": "city", "area": "area",
+    "pin": "pin", "state_code": "state_code", "phone": "phone", "website": "website", "domain": "primary_email_domain",
+}
+
+
+def load_overrides(conn: db.Conn) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in conn.execute("SELECT o.*, u.email AS user_email FROM field_overrides o LEFT JOIN users u ON u.id = o.user_id "
+                          "WHERE o.revoked_at IS NULL ORDER BY o.id").fetchall():
+        out[r["anchor"]].append(dict(r))
+    return out
+
+
+def apply_overrides(acc: dict[str, Any], overrides: list[dict[str, Any]]) -> None:
+    """Manual corrections win over survivorship, but the machine-selected value is kept as history."""
+    from .gstin_utils import state_name
+    for o in overrides:
+        f = o["field"]
+        if f not in EDITABLE_FIELDS:
+            continue
+        lkey = EDITABLE_FIELDS[f]
+        prev = acc.get(f)
+        prior = acc["lineage"].get(lkey)
+        acc[f] = o["value"]
+        if f == "state_code":
+            acc["state_name"] = state_name(o["value"]) if o["value"] else None
+        acc["lineage"][lkey] = {
+            "field": lkey, "label": (prior or {}).get("label") or f.replace("_", " ").title(), "golden_value": o["value"],
+            "winning_source": "MANUAL_CORRECTION", "source_record_id": f"OVR-{o['id']}", "updated_at": o["created_at"],
+            "trust_rank": 6, "rule": f"Reviewer correction by {o.get('user_email') or 'user'}: {o['reason']}",
+            "confidence": 1.0, "conflict": prev not in (None, o["value"]), "override_id": o["id"],
+            "previous_value": prev, "previous_source": (prior or {}).get("winning_source"),
+            "competing_values": ([{"value": prior["golden_value"], "source": prior["winning_source"],
+                                   "record_id": prior["source_record_id"], "updated_at": prior.get("updated_at"),
+                                   "trust_rank": prior.get("trust_rank", 0)}] + prior.get("competing_values", [])) if prior else [],
+        }
+
+
+def run_pipeline(conn: db.Conn) -> dict[str, Any]:
     with _LOCK:
+        db.pipeline_lock(conn)
         records = load_records(conn)
         decisions = load_decisions(conn)
         res = resolve(records, decisions)
@@ -181,6 +221,7 @@ def run_pipeline(conn: sqlite3.Connection) -> dict[str, Any]:
                                                          -x[1]["lifetime_revenue"], x[1]["name"]))
         else:
             order = sorted(provisional, key=lambda x: x[0]["anchor"])
+        overrides = load_overrides(conn)
         next_id = max(keys.values(), default=0) + 1
         accounts: list[dict[str, Any]] = []
         for cl, acc in order:
@@ -189,13 +230,15 @@ def run_pipeline(conn: sqlite3.Connection) -> dict[str, Any]:
                 aid = next_id
                 next_id += 1
                 keys[cl["anchor"]] = aid
-                conn.execute("INSERT OR REPLACE INTO account_keys(anchor, account_id) VALUES (?, ?)", (cl["anchor"], aid))
+                db.upsert(conn, "account_keys", {"anchor": cl["anchor"]}, {"account_id": aid})
             acc["account_id"] = aid
+            apply_overrides(acc, overrides.get(cl["anchor"], []))
             accounts.append(acc)
         accounts.sort(key=lambda a: a["account_id"])
 
         labels = {r["record_id"]: r["entity_label"] for r in records if not r["ingested"]}
-        gt = [tuple(r) for r in conn.execute("SELECT rec_a, rec_b, label, case_type FROM ground_truth_pairs").fetchall()]
+        gt = [(r["rec_a"], r["rec_b"], r["label"], r["case_type"])
+              for r in conn.execute("SELECT rec_a, rec_b, label, case_type FROM ground_truth_pairs").fetchall()]
         metrics = evaluate(res["clusters"], labels, gt)
         pending = [p for p in res["pairs"] if p["band"] == "review" and p["status"] == "system"]
         account_of = {rid: a["account_id"] for a in accounts for rid in a["record_ids"]}
@@ -228,8 +271,9 @@ def run_pipeline(conn: sqlite3.Connection) -> dict[str, Any]:
                          [(rid, f["gstin_report"]["gstin"], int(f["gstin_report"]["valid"]), json.dumps(f["gstin_report"]))
                           for rid, f in res["features"].items() if f["gstin_report"]])
         conn.execute("DELETE FROM accounts")
-        conn.executemany("INSERT INTO accounts(account_id, kind, name, data) VALUES (?,?,?,?)",
-                         [(a["account_id"], a["kind"], a["name"], json.dumps(a, ensure_ascii=False)) for a in accounts])
+        conn.executemany("INSERT INTO accounts(account_id, kind, name, region, state_code, lifetime_revenue, data) VALUES (?,?,?,?,?,?,?)",
+                         [(a["account_id"], a["kind"], a["name"], a["region"], a.get("state_code"), a["lifetime_revenue"],
+                           json.dumps(a, ensure_ascii=False)) for a in accounts])
         conn.execute("DELETE FROM record_cluster")
         conn.executemany("INSERT INTO record_cluster(record_id, account_id) VALUES (?,?)", list(account_of.items()))
         conn.execute("DELETE FROM accounts_fts")
@@ -272,11 +316,24 @@ class State:
     def active_accounts(self) -> list[dict[str, Any]]:
         return [a for a in self.accounts.values() if a["kind"] == "account"]
 
+    def scoped(self, visible) -> "State":
+        """A view of this state restricted to the accounts ``visible(acc)`` allows (territory RBAC)."""
+        accs = {aid: a for aid, a in self.accounts.items() if visible(a)}
+        if len(accs) == len(self.accounts):
+            return self
+        rec_ids = {r for a in accs.values() for r in a["record_ids"]}
+        st = State(self.version, {k: v for k, v in self.records.items() if k in rec_ids}, accs,
+                   {k: v for k, v in self.account_of.items() if v in accs}, self.metrics,
+                   [p for p in self.pairs if p["rec_a"] in rec_ids and p["rec_b"] in rec_ids], [],
+                   [i for i in self.invalid_gstins if i["record_id"] in rec_ids])
+        st.ev_index = {k: v for k, v in self.ev_index.items() if v in rec_ids}
+        return st
+
 
 _CACHE: dict[int, State] = {}
 
 
-def get_state(conn: sqlite3.Connection) -> State:
+def get_state(conn: db.Conn) -> State:
     with _LOCK:
         version = int(db.get_meta(conn, "version", 0))
         if version in _CACHE:
@@ -295,32 +352,49 @@ def get_state(conn: sqlite3.Connection) -> State:
         return st
 
 
-def bootstrap(conn: sqlite3.Connection, force: bool = False) -> dict[str, Any]:
+RESET_TABLES = (
+    "record_cluster", "import_rows", "sync_runs", "webhook_events", "news_items", "raw_records", "import_batches",
+    "ground_truth_pairs", "gstin_checks", "pair_scores", "review_decisions", "account_assignments", "field_overrides",
+    "signal_feedback", "account_keys", "accounts", "promotions", "meta", "accounts_fts",
+)
+SOURCES = ("CRM_MASTER", "ERP_GST_INVOICE", "SUPPORT_TICKET", "WEB_RFQ", "PUBLIC_EVIDENCE")
+
+
+def bootstrap(conn: db.Conn, force: bool = False, seed: bool | None = None) -> dict[str, Any]:
+    """Apply migrations; seed the synthetic demo dataset into an empty DB (demo mode) or on reset."""
+    from .config import get_settings
     with _LOCK:
         db.init_schema(conn)
+        seed = get_settings().demo_mode if seed is None else seed
         has = conn.execute("SELECT COUNT(*) AS n FROM raw_records").fetchone()["n"]
-        if force or not has:
-            for t in ("raw_records", "ground_truth_pairs", "gstin_checks", "pair_scores", "review_decisions",
-                      "account_keys", "accounts", "record_cluster", "promotions", "meta", "accounts_fts"):
-                conn.execute(f"DELETE FROM {t}")
+        if force:
+            for t in RESET_TABLES:
+                conn.execute(f"DELETE FROM {t}")  # noqa: S608 - fixed table names
             conn.commit()
+            _CACHE.clear()
+        if force or (not has and seed and not db.get_meta(conn, "seeded_once", False)):
             seed_database(conn)
+            db.set_meta(conn, "seeded_once", True)
+            conn.commit()
             return run_pipeline(conn)
-        if not conn.execute("SELECT COUNT(*) AS n FROM accounts").fetchone()["n"]:
+        if db.get_meta(conn, "version") is None:
             return run_pipeline(conn)
         return db.get_meta(conn, "metrics", {})
 
 
-def ingest_records(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    allowed = {"CRM_MASTER", "ERP_GST_INVOICE", "SUPPORT_TICKET", "WEB_RFQ", "PUBLIC_EVIDENCE"}
+def ingest_records(conn: db.Conn, items: list[dict[str, Any]], origin: str = "manual",
+                   batch_id: int | None = None) -> list[dict[str, Any]]:
+    """Append raw records. Each item may carry ``_external_id``, ``_raw`` (untouched source row)
+    and ``_transformations`` (normalisation log) for lineage. Nothing is ever overwritten."""
     with _LOCK:
         seq = int(conn.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM raw_records").fetchone()["m"])
+        now = datetime.now().isoformat(timespec="seconds")
         out = []
         for it in items:
             seq += 1
             rid = f"SRC-{seq:04d}"
             src = (it.get("source") or "WEB_RFQ").upper()
-            if src not in allowed:
+            if src not in SOURCES:
                 src = "WEB_RFQ"
             payload = it.get("payload") or {}
             if isinstance(payload, str):
@@ -330,15 +404,19 @@ def ingest_records(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> lis
                     payload = {"note": payload}
             if src == "ERP_GST_INVOICE" and "amount" not in payload and payload.get("lines"):
                 payload["amount"] = sum(float(l.get("amount", 0)) for l in payload["lines"])
-            gstin = (it.get("gstin") or "").strip().upper() or None
+            gstin = (it.get("gstin") or "").strip().upper().replace(" ", "") or None
             conn.execute(
                 """INSERT INTO raw_records(record_id, seq, source, entity_label, name, gstin, email, phone, city, area, state_code,
-                   pin, contact_name, contact_title, vertical, website, event_date, payload, ingested)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+                   pin, contact_name, contact_title, vertical, website, event_date, payload, ingested, origin, external_id,
+                   batch_id, ingested_at, raw_values, transformations)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)""",
                 (rid, seq, src, None, it.get("name"), gstin, it.get("email"), it.get("phone"), it.get("city"), it.get("area"),
                  it.get("state_code") or (gstin[:2] if gstin else None), it.get("pin"), it.get("contact_name"),
                  it.get("contact_title"), it.get("vertical"), it.get("website"),
-                 it.get("event_date") or REFERENCE_DATE.isoformat(), json.dumps(payload, ensure_ascii=False)))
+                 it.get("event_date") or REFERENCE_DATE.isoformat(), json.dumps(payload, ensure_ascii=False),
+                 it.get("_origin") or origin, it.get("_external_id"), batch_id, now,
+                 json.dumps(it.get("_raw"), ensure_ascii=False, default=str) if it.get("_raw") is not None else None,
+                 json.dumps(it.get("_transformations") or [], ensure_ascii=False)))
             out.append({"record_id": rid, "ev": f"EV-{seq:04d}", "source": src, "name": it.get("name"),
                         "gstin_check": validate_gstin(gstin) if gstin else None})
         conn.commit()

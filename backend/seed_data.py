@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import random
-import sqlite3
+import os
 from datetime import date, timedelta
 from itertools import combinations
 from typing import Any
@@ -15,7 +15,21 @@ from typing import Any
 from .gstin_utils import corrupt_gstin, is_valid_gstin, make_gstin, make_pan
 
 SEED = 2026
-REFERENCE_DATE = date(2026, 12, 6)
+SYNTHETIC_REFERENCE_DATE = date(2026, 12, 6)
+
+
+def _reference_date() -> date:
+    """"As-of" date for recency maths. The synthetic dataset is pinned to 2026-12-06 so the demo is
+    deterministic; with real data (SUTRA_DEMO_MODE=false) it is today unless SUTRA_AS_OF_DATE is set."""
+    override = os.environ.get("SUTRA_AS_OF_DATE")
+    if override:
+        return date.fromisoformat(override)
+    if os.environ.get("SUTRA_DEMO_MODE", "true").strip().lower() in ("0", "false", "no", "off"):
+        return date.today()
+    return SYNTHETIC_REFERENCE_DATE
+
+
+REFERENCE_DATE = _reference_date()
 
 # ----------------------------------------------------------------------------- catalog
 CATALOG: dict[str, dict[str, Any]] = {
@@ -309,7 +323,7 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
                                   "amount": round(q * CATALOG[s]["price"], 2), "category": CATALOG[s]["category"]})
                 amt = round(sum(ln["amount"] for ln in lines), 2)
                 d = _rand_date(rng, start, end)
-                age = (REFERENCE_DATE - d).days
+                age = (SYNTHETIC_REFERENCE_DATE - d).days
                 pay = "Paid" if age > 75 else rng.choice(["Paid", "Paid", "Due", "Overdue"] if age > 30 else ["Due", "Paid"])
                 bhub = HUBS[bh]
                 erp_name = legal.upper().replace("PVT. LTD.", "PRIVATE LIMITED") if rng.random() < 0.6 else legal
@@ -335,11 +349,11 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
             if t == 0 and "critical_ticket" in flags:
                 sev, st = "Critical", "Open"
                 cat, subj = "RMA", "Jetson Orin NX carrier board RMA — boot loop after JetPack 6.1 flash (fleet down)"
-                d = REFERENCE_DATE - timedelta(days=rng.randint(4, 12))
+                d = SYNTHETIC_REFERENCE_DATE - timedelta(days=rng.randint(4, 12))
             elif t == 0 and "high_ticket" in flags:
                 sev, st = "High", "Open"
                 cat, subj = "RMA", "Jetson Orin Nano carrier board RMA — 3 units with USB-C power negotiation failure"
-                d = REFERENCE_DATE - timedelta(days=rng.randint(6, 15))
+                d = SYNTHETIC_REFERENCE_DATE - timedelta(days=rng.randint(6, 15))
             else:
                 sev = rng.choice(["Low", "Medium", "Medium", "High"])
                 st = "Resolved"
@@ -375,7 +389,7 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
                 # typo'd company name captured from a web form
                 name = brand.replace("ility", "ilty").replace("Drone", "Drones").replace("Mapping", "Maping")
             status_ = rng.choice(["Open", "Quoted", "Abandoned BOM"]) if spec["trap"] != "review" else "Open"
-            d = REFERENCE_DATE - timedelta(days=rng.randint(3, 60))
+            d = SYNTHETIC_REFERENCE_DATE - timedelta(days=rng.randint(3, 60))
             i = add({"source": "WEB_RFQ", "entity_label": key, "name": name, "gstin": spec["gstin"],
                      "email": spec["email"], "phone": _fmt_phone(rng, spec["phone"]) if spec["phone"] else None,
                      "city": hub["city"], "area": hub["area"], "state_code": hub["state"], "pin": hub["pin"],
@@ -402,7 +416,7 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
         if "tender" in flags:
             pub.append(("Tender", rng.randint(10, 50), f"{brand} qualifies for industrial automation tender", "Tender scope includes edge-AI compute, LiDAR perception and custom PCB stacks.", 0.8))
         for kind, ago, title, excerpt, conf in pub:
-            d = REFERENCE_DATE - timedelta(days=ago)
+            d = SYNTHETIC_REFERENCE_DATE - timedelta(days=ago)
             add({"source": "PUBLIC_EVIDENCE", "entity_label": key, "name": brand, "website": domain,
                  "city": hub["city"], "area": hub["area"], "state_code": hub["state"], "pin": hub["pin"],
                  "event_date": d.isoformat(),
@@ -413,7 +427,7 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
     for key, name, vertical, hub_key, domain, events in PROSPECTS:
         hub = HUBS[hub_key]
         for kind, ago, title, excerpt, conf in events:
-            d = REFERENCE_DATE - timedelta(days=ago)
+            d = SYNTHETIC_REFERENCE_DATE - timedelta(days=ago)
             add({"source": "PUBLIC_EVIDENCE", "entity_label": key, "name": name, "website": domain,
                  "city": hub["city"], "area": hub["area"], "state_code": hub["state"], "pin": hub["pin"],
                  "vertical": vertical, "event_date": d.isoformat(),
@@ -481,17 +495,19 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
     return {"records": out, "ground_truth": gt_rows, "entity_meta": entity_meta}
 
 
-def seed_database(conn: sqlite3.Connection) -> dict[str, int]:
+def seed_database(conn) -> dict[str, int]:
     data = generate()
     conn.execute("DELETE FROM raw_records")
     conn.execute("DELETE FROM ground_truth_pairs")
     conn.executemany(
         """INSERT INTO raw_records(record_id, seq, source, entity_label, name, gstin, email, phone, city, area,
-           state_code, pin, contact_name, contact_title, vertical, website, event_date, payload, ingested)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)""",
+           state_code, pin, contact_name, contact_title, vertical, website, event_date, payload, ingested, origin,
+           external_id, ingested_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'synthetic',?,?)""",
         [(r["record_id"], r["seq"], r["source"], r["entity_label"], r["name"], r["gstin"], r["email"], r["phone"],
           r["city"], r["area"], r["state_code"], r["pin"], r["contact_name"], r["contact_title"], r["vertical"],
-          r["website"], r["event_date"], json.dumps(r["payload"], ensure_ascii=False)) for r in data["records"]],
+          r["website"], r["event_date"], json.dumps(r["payload"], ensure_ascii=False), r["record_id"],
+          SYNTHETIC_REFERENCE_DATE.isoformat()) for r in data["records"]],
     )
     conn.executemany("INSERT INTO ground_truth_pairs(rec_a, rec_b, label, case_type) VALUES (?,?,?,?)", data["ground_truth"])
     conn.commit()
@@ -518,7 +534,7 @@ def demo_presets() -> list[dict[str, Any]]:
     tgt = next(a for a in ACCOUNTS if a[0] == target_key)
     tgt_brand, tgt_hub = tgt[2], HUBS[tgt[4]]
     tel_gstin = make_gstin("33", vayu["pan"], "1")  # Tamil Nadu branch, same PAN
-    today = REFERENCE_DATE.isoformat()
+    today = SYNTHETIC_REFERENCE_DATE.isoformat()
     return [
         {
             "id": "multi_state_pan",

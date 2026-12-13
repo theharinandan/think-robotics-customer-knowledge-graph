@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
+
 import urllib.request
 from collections import defaultdict
 from datetime import date
@@ -410,7 +410,7 @@ def _geo_match(acc: dict[str, Any], geo: dict[str, str]) -> bool:
     return False
 
 
-def territory_query(conn: sqlite3.Connection, state: State, query: str = "",
+def territory_query(conn: db.Conn, state: State, query: str = "",
                     facets: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if facets is None:
         facets, _ = parse_territory_query(query)
@@ -479,7 +479,7 @@ def territory_query(conn: sqlite3.Connection, state: State, query: str = "",
     }
 
 
-def territory_summary(conn: sqlite3.Connection, state: State) -> dict[str, Any]:
+def territory_summary(conn: db.Conn, state: State) -> dict[str, Any]:
     res = territory_query(conn, state, "", [])
     return {"kpis": res["kpis"], "hub_revenue": res["hub_revenue"],
             "examples": ["Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L",
@@ -660,7 +660,7 @@ def outreach_brief(state: State, lead_id: str) -> dict[str, Any] | None:
 
 
 # ============================================================================ Command center
-def dashboard(conn: sqlite3.Connection, state: State) -> dict[str, Any]:
+def dashboard(conn: db.Conn, state: State) -> dict[str, Any]:
     active = state.active_accounts()
     sig = next_need_signals(state)
     m = state.metrics
