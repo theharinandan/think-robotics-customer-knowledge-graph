@@ -120,13 +120,17 @@ def receive(conn: db.Conn, slug: str, headers: dict[str, str], body: bytes) -> d
         event_id = str((doc or {}).get("id") or h.get("idempotency-key") or hashlib.sha256(body).hexdigest())
         event_type = str((doc or {}).get("type") or "unknown")
     event_id, event_type = event_id[:128], event_type[:64]
-    dup = conn.execute("SELECT id, status FROM webhook_events WHERE source_id = ? AND event_id = ?", (src["id"], event_id)).fetchone()
-    if dup:
-        return {"status": "duplicate", "event": dup["id"], "original_status": dup["status"]}
+    if sig_ok:
+        dup = conn.execute("SELECT id, status FROM webhook_events WHERE source_id = ? AND event_id = ?", (src["id"], event_id)).fetchone()
+        if dup:
+            return {"status": "duplicate", "event": dup["id"], "original_status": dup["status"]}
     status = "received" if sig_ok and doc is not None else "rejected"
-    err = None if sig_ok else "Signature verification failed"
+    err = None if sig_ok else f"Signature verification failed (claimed event id {event_id})"
     if sig_ok and doc is None:
         err = "Body is not valid JSON"
+    if not sig_ok:
+        # Unsigned/forged events are logged under a random key so they can never "use up" a real event id.
+        event_id = "rejected:" + secrets.token_hex(12)
     conn.execute("INSERT INTO webhook_events(source_id, event_id, event_type, received_at, signature_valid, status, attempts, payload, "
                  "error, payload_sha256) VALUES (?,?,?,?,?,?,0,?,?,?)",
                  (src["id"], event_id, event_type, iso(), sig_ok, status,

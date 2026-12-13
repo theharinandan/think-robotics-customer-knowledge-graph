@@ -29,7 +29,7 @@ KIND_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("Funding", re.compile(r"\b(raises?|raised|funding|series [a-e]|seed round|pre-series|investment of|crore round|backed by)\b", re.I)),
     ("Grant", re.compile(r"\b(grant|birac|meity|dst|idex|startup india seed|government scheme|sanctioned|awarded)\b", re.I)),
     ("Accelerator", re.compile(r"\b(accelerator|incubat\w*|cohort|selected for|bootcamp)\b", re.I)),
-    ("Hiring", re.compile(r"\b(hiring|hires|recruit\w*|job openings|to hire|headcount)\b", re.I)),
+    ("Hiring", re.compile(r"\b(hiring|hires?|recruit\w*|job openings|headcount)\b", re.I)),
     ("Launch", re.compile(r"\b(launch(es|ed)?|unveil\w*|introduc\w*|rolls out)\b", re.I)),
     ("Expansion", re.compile(r"\b(expan\w*|new (facility|plant|factory|office|campus)|manufacturing unit|inaugurat\w*|sets up)\b", re.I)),
 ]

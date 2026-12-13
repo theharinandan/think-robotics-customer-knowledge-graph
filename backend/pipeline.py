@@ -192,7 +192,7 @@ def run_pipeline(conn: db.Conn) -> dict[str, Any]:
         db.pipeline_lock(conn)
         records = load_records(conn)
         decisions = load_decisions(conn)
-        res = resolve(records, decisions)
+        res = resolve(records, decisions, db.get_meta(conn, "er_config", None))
         recs = {r["record_id"]: r for r in records}
         promoted = {r["anchor"] for r in conn.execute("SELECT anchor FROM promotions").fetchall()}
         keys = {r["anchor"]: r["account_id"] for r in conn.execute("SELECT anchor, account_id FROM account_keys").fetchall()}
@@ -256,7 +256,9 @@ def run_pipeline(conn: db.Conn) -> dict[str, Any]:
             "prospects": sum(1 for a in accounts if a["kind"] == "prospect"),
             "unresolved_fragments": sum(1 for a in accounts if a["kind"] == "unresolved"),
             "blocking": res["blocking"],
-            "thresholds": {"auto_merge": 0.72, "review_min": 0.55, "bridge_prune_below": 0.85},
+            "thresholds": {k: res["config"][k] for k in ("auto_merge", "review_min", "bridge_prune_below")},
+            "er_config": res["config"],
+            "conflict_pairs": sum(1 for p in res["pairs"] if p["band"] == "conflict" and p["status"] == "system"),
             "valid_gstins": sum(1 for f in res["features"].values() if f["gstin"]),
         })
         trust = 100 * (0.4 * metrics["pairwise_precision"] + 0.3 * metrics["pairwise_recall"] + 0.3 * metrics["cluster_purity"])

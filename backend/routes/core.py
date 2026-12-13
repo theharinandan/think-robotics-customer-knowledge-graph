@@ -529,12 +529,14 @@ def resolution_queue(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1
             continue
         items.append({**p, "a": _rec_summary(st, p["rec_a"]), "b": _rec_summary(st, p["rec_b"])})
     decided = [p for p in st.pairs if p["status"] in ("approved", "rejected", "split")]
+    conflicts = [{**p, "a": _rec_summary(st, p["rec_a"]), "b": _rec_summary(st, p["rec_b"])}
+                 for p in st.pairs if p["band"] == "conflict" and p["status"] == "system"]
     rows = conn.execute("SELECT d.*, u.email AS user_email, r.email AS revoked_by_email FROM review_decisions d "
                         "LEFT JOIN users u ON u.id = d.user_id LEFT JOIN users r ON r.id = d.revoked_by "
                         "ORDER BY d.id DESC LIMIT 100").fetchall()
     start = (page - 1) * page_size
     return out(user, {"pending": items[start:start + page_size], "pending_total": len(items), "page": page,
-                      "decided": decided, "history": [dict(r) for r in rows]})
+                      "decided": decided, "conflicts": conflicts, "history": [dict(r) for r in rows]})
 
 
 @router.get("/resolution/invalid-gstins")
@@ -596,6 +598,9 @@ def _decide(conn: db.Conn, user: User, request: Request, action: str, a: Optiona
         if r and r not in st.records:
             raise HTTPException(404, f"Record {r} not found")
     pair = next((p for p in st.pairs if a and b and {p["rec_a"], p["rec_b"]} == {a, b}), None)
+    if action == "approve" and pair and pair["band"] == "conflict":
+        raise HTTPException(409, "These records carry different valid PANs (different legal entities) and cannot be merged. "
+                                 "Reject to confirm they are separate, or link them as related companies in the CRM.")
     before = {r: st.account_of.get(r) for r in (a, b) if r}
     conn.execute("INSERT INTO review_decisions(action, rec_a, rec_b, note, created_at, user_id, reason, score_at_decision, "
                  "reasons_at_decision) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -680,3 +685,64 @@ def training_data(request: Request, user: User = Depends(require("merges:approve
     audit.record(conn, "export.training_data", user, entity_type="review_decision", after={"rows": len(items)},
                  ip=client_ip(request))
     return {"items": items, "count": len(items)}
+
+
+# ============================================================================ entity-resolution calibration
+class ErConfigRequest(BaseModel):
+    config: dict[str, float] = Field(max_length=20)
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+def _evaluate_config(conn: db.Conn, cfg: dict[str, float] | None) -> dict[str, Any]:
+    from ..entity_resolution import evaluate, resolve
+    from ..pipeline import load_records
+    records = load_records(conn)
+    res = resolve(records, (), cfg)  # machine-only: reviewer decisions are the yardstick, not an input
+    labels = {r["record_id"]: r["entity_label"] for r in records if r["entity_label"]}
+    gt = [(r["rec_a"], r["rec_b"], r["label"], r["case_type"]) for r in conn.execute("SELECT * FROM ground_truth_pairs").fetchall()]
+    synthetic = evaluate(res["clusters"], labels, gt) if labels else None
+    cluster_of = {rid: i for i, c in enumerate(res["clusters"]) for rid in c}
+    rows = conn.execute("SELECT action, rec_a, rec_b FROM review_decisions WHERE revoked_at IS NULL AND action IN ('approve','reject') "
+                        "AND rec_a IS NOT NULL AND rec_b IS NOT NULL").fetchall()
+    tp = fp = fn = tn = 0
+    for r in rows:
+        if r["rec_a"] not in cluster_of or r["rec_b"] not in cluster_of:
+            continue
+        same = cluster_of[r["rec_a"]] == cluster_of[r["rec_b"]]
+        if r["action"] == "approve":
+            tp += same; fn += not same
+        else:
+            fp += same; tn += not same
+    reviewed = {"decisions": tp + fp + fn + tn, "agree_match": tp, "missed_match": fn, "false_merge": fp, "agree_separate": tn,
+                "precision": round(tp / (tp + fp), 4) if tp + fp else None, "recall": round(tp / (tp + fn), 4) if tp + fn else None}
+    return {"config": res["config"], "synthetic_ground_truth": synthetic, "reviewer_decisions": reviewed,
+            "auto_pairs": sum(1 for p in res["pairs"] if p["band"] == "auto"),
+            "review_pairs": sum(1 for p in res["pairs"] if p["band"] == "review"),
+            "note": "Synthetic ground truth measures the demo dataset only. Reviewer decisions are the real-world yardstick; "
+                    "collect at least a few hundred before trusting a change."}
+
+
+@router.get("/admin/er-config")
+def get_er_config(user: User = Depends(require("audit:view")), conn: db.Conn = Depends(get_conn)):
+    from ..entity_resolution import CONFIG_BOUNDS, DEFAULT_CONFIG, effective_config
+    return {"active": effective_config(db.get_meta(conn, "er_config", None)), "defaults": DEFAULT_CONFIG, "bounds": CONFIG_BOUNDS}
+
+
+@router.post("/admin/er-config/evaluate")
+def evaluate_er_config(req: ErConfigRequest, user: User = Depends(require("merges:approve")), conn: db.Conn = Depends(get_conn)):
+    from ..entity_resolution import effective_config
+    current = _evaluate_config(conn, effective_config(db.get_meta(conn, "er_config", None)))
+    proposed = _evaluate_config(conn, effective_config({**(db.get_meta(conn, "er_config", None) or {}), **req.config}))
+    return {"current": current, "proposed": proposed}
+
+
+@router.put("/admin/er-config")
+def put_er_config(req: ErConfigRequest, request: Request, user: User = Depends(require("system:admin")), conn: db.Conn = Depends(get_conn)):
+    from ..entity_resolution import effective_config
+    before = effective_config(db.get_meta(conn, "er_config", None))
+    after = effective_config({**(db.get_meta(conn, "er_config", None) or {}), **req.config})
+    db.set_meta(conn, "er_config", after)
+    audit.record(conn, "er.config_changed", user, entity_type="system", entity_id="er_config", before=before, after=after,
+                 reason=req.reason, ip=client_ip(request), commit=False)
+    conn.commit()
+    return {"active": after, "metrics": run_pipeline(conn)}

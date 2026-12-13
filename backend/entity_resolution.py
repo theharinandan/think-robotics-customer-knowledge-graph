@@ -33,6 +33,25 @@ W_NAME = 0.38
 W_PHONE = 0.25
 W_GEO = 0.08
 
+# Initial configuration. Treat as a starting point: calibrate against labelled data
+# (synthetic ground truth + reviewer decisions) with /api/admin/er-config/evaluate.
+DEFAULT_CONFIG: dict[str, float] = {
+    "w_gstin": W_GSTIN, "w_pan": W_PAN, "w_domain": W_DOMAIN, "w_name": W_NAME, "w_phone": W_PHONE, "w_geo": W_GEO,
+    "auto_merge": AUTO_MERGE, "review_min": REVIEW_MIN, "bridge_prune_below": BRIDGE_PRUNE_BELOW, "name_min_similarity": 0.5,
+}
+CONFIG_BOUNDS: dict[str, tuple[float, float]] = {k: (0.0, 1.0) for k in DEFAULT_CONFIG}
+
+
+def effective_config(overrides: dict[str, float] | None = None) -> dict[str, float]:
+    cfg = dict(DEFAULT_CONFIG)
+    for k, v in (overrides or {}).items():
+        if k in cfg:
+            lo, hi = CONFIG_BOUNDS[k]
+            cfg[k] = max(lo, min(hi, float(v)))
+    if cfg["review_min"] > cfg["auto_merge"]:
+        cfg["review_min"] = cfg["auto_merge"]
+    return cfg
+
 LEGAL_STOP = {"pvt", "private", "ltd", "limited", "llp", "inc", "india", "technologies", "systems",
               "the", "co", "company", "and", "of"}
 BLOCKED_DOMAINS = FREEMAIL | RESELLER_DOMAINS
@@ -151,33 +170,37 @@ def candidate_pairs(feats: dict[str, dict[str, Any]]) -> tuple[set[tuple[str, st
     return pairs, stats
 
 
-def score_pair(fa: dict[str, Any], fb: dict[str, Any], ra: dict[str, Any], rb: dict[str, Any]) -> tuple[float, list[dict[str, Any]]]:
+def score_pair(fa: dict[str, Any], fb: dict[str, Any], ra: dict[str, Any], rb: dict[str, Any],
+               cfg: dict[str, float] | None = None) -> tuple[float, list[dict[str, Any]]]:
+    c = cfg or DEFAULT_CONFIG
     reasons: list[dict[str, Any]] = []
     if fa["pan"] and fb["pan"] and fa["pan"] != fb["pan"]:
+        other, _ = score_pair({**fa, "pan": None, "gstin": None}, {**fb, "pan": None, "gstin": None}, ra, rb, c)
         return 0.0, [{"signal": "CONFLICTING_VALID_PAN", "weight": 0.0,
-                      "detail": f"Both GSTINs valid but PANs differ ({fa['pan']} vs {fb['pan']}) — hard negative guardrail"}]
+                      "detail": f"Both GSTINs valid but PANs differ ({fa['pan']} vs {fb['pan']}) — hard negative guardrail",
+                      "other_evidence": other}]
     total = 0.0
     if fa["gstin"] and fa["gstin"] == fb["gstin"]:
-        total += W_GSTIN
-        reasons.append({"signal": "EXACT_VALID_GSTIN", "weight": W_GSTIN, "detail": fa["gstin"]})
+        total += c["w_gstin"]
+        reasons.append({"signal": "EXACT_VALID_GSTIN", "weight": c["w_gstin"], "detail": fa["gstin"]})
     elif fa["pan"] and fa["pan"] == fb["pan"]:
-        total += W_PAN
-        reasons.append({"signal": "SAME_PAN_MULTI_STATE", "weight": W_PAN,
+        total += c["w_pan"]
+        reasons.append({"signal": "SAME_PAN_MULTI_STATE", "weight": c["w_pan"],
                         "detail": f"PAN {fa['pan']} across GSTIN states {fa['gstin'][:2]} / {fb['gstin'][:2]}"})
     if fa["domain"] and fa["domain"] == fb["domain"]:
-        total += W_DOMAIN
-        reasons.append({"signal": "CORPORATE_DOMAIN", "weight": W_DOMAIN, "detail": fa["domain"]})
+        total += c["w_domain"]
+        reasons.append({"signal": "CORPORATE_DOMAIN", "weight": c["w_domain"], "detail": fa["domain"]})
     sim = name_similarity(ra.get("name"), rb.get("name"))
-    if sim >= 0.5:
-        w = round(W_NAME * sim, 4)
+    if sim >= c["name_min_similarity"]:
+        w = round(c["w_name"] * sim, 4)
         total += w
         reasons.append({"signal": "NAME_SIMILARITY", "weight": w, "detail": f"{sim:.2f} token-set/sequence similarity"})
     if fa["phone"] and fa["phone"] == fb["phone"] and not fa["phone_shared"]:
-        total += W_PHONE
-        reasons.append({"signal": "DIRECT_PHONE", "weight": W_PHONE, "detail": fa["phone"]})
+        total += c["w_phone"]
+        reasons.append({"signal": "DIRECT_PHONE", "weight": c["w_phone"], "detail": fa["phone"]})
     if total > 0 and fa["pin"] and fa["pin"] == fb["pin"] and fa["city"] == fb["city"]:
-        total += W_GEO
-        reasons.append({"signal": "CITY_PIN_PROXIMITY", "weight": W_GEO, "detail": f"{ra.get('city')} {fa['pin']} (corroborating only)"})
+        total += c["w_geo"]
+        reasons.append({"signal": "CITY_PIN_PROXIMITY", "weight": c["w_geo"], "detail": f"{ra.get('city')} {fa['pin']} (corroborating only)"})
     notes = []
     for f, r in ((fa, ra), (fb, rb)):
         rep = f["gstin_report"]
@@ -192,16 +215,19 @@ def score_pair(fa: dict[str, Any], fb: dict[str, Any], ra: dict[str, Any], rb: d
     return round(min(1.0, total), 4), reasons
 
 
-def band_of(score: float) -> str:
-    if score >= AUTO_MERGE:
+def band_of(score: float, cfg: dict[str, float] | None = None) -> str:
+    c = cfg or DEFAULT_CONFIG
+    if score >= c["auto_merge"]:
         return "auto"
-    if score >= REVIEW_MIN:
+    if score >= c["review_min"]:
         return "review"
     return "none"
 
 
 # ----------------------------------------------------------------------------- resolution
-def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
+def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] = (),
+            config: dict[str, float] | None = None) -> dict[str, Any]:
+    cfg = effective_config(config)
     recs = {r["record_id"]: r for r in records}
     feats = build_features(records)
     cands, stats = candidate_pairs(feats)
@@ -231,7 +257,7 @@ def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] =
 
     pair_rows: list[dict[str, Any]] = []
     for a, b in sorted(cands | approved):
-        s, reasons = score_pair(feats[a], feats[b], recs[a], recs[b])
+        s, reasons = score_pair(feats[a], feats[b], recs[a], recs[b], cfg)
         status = "system"
         if (a, b) in approved:
             status = "approved"
@@ -239,7 +265,9 @@ def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] =
             status = "rejected"
         elif (a, b) in split_pairs:
             status = "split"
-        band = band_of(s)
+        band = band_of(s, cfg)
+        if reasons and reasons[0]["signal"] == "CONFLICTING_VALID_PAN" and reasons[0].get("other_evidence", 0) >= cfg["review_min"]:
+            band = "conflict"  # strong non-tax evidence vs different legal entities: a person must look
         if band == "none" and status == "system":
             continue
         pair_rows.append({"rec_a": a, "rec_b": b, "score": s, "band": band, "reasons": reasons, "status": status})
@@ -249,6 +277,8 @@ def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] =
     for p in pair_rows:
         if p["status"] in ("rejected", "split"):
             continue
+        if p["band"] == "conflict":
+            continue  # never merged automatically, even if approved: PAN guardrail
         if p["status"] == "approved" or p["band"] == "auto":
             g.add_edge(p["rec_a"], p["rec_b"], weight=1.0 if p["status"] == "approved" else p["score"],
                        manual=p["status"] == "approved")
@@ -262,13 +292,13 @@ def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] =
             if not g.has_edge(u, v):
                 continue
             data = g.edges[u, v]
-            if data["manual"] or data["weight"] >= BRIDGE_PRUNE_BELOW:
+            if data["manual"] or data["weight"] >= cfg["bridge_prune_below"]:
                 continue
             g.remove_edge(u, v)
             cu, cv = nx.node_connected_component(g, u), nx.node_connected_component(g, v)
             if v not in cu and len(cu) >= 2 and len(cv) >= 2:
                 pruned.append({"rec_a": u, "rec_b": v, "score": data["weight"], "reason": "BRIDGE_PRUNED",
-                               "detail": f"Weak bridge ({data['weight']:.2f} < {BRIDGE_PRUNE_BELOW}) linking uncorroborated sub-clusters of {len(cu)} and {len(cv)} records"})
+                               "detail": f"Weak bridge ({data['weight']:.2f} < {cfg['bridge_prune_below']}) linking uncorroborated sub-clusters of {len(cu)} and {len(cv)} records"})
             else:
                 g.add_edge(u, v, **data)
 
@@ -303,7 +333,7 @@ def resolve(records: list[dict[str, Any]], decisions: Iterable[dict[str, Any]] =
             invalid.append({"record_id": rid, "source": recs[rid]["source"], "name": recs[rid].get("name"),
                             "gstin": rep["gstin"], "errors": rep["errors"]})
     return {"clusters": clusters, "pairs": pair_rows, "pruned": pruned, "features": feats,
-            "blocking": stats, "invalid_gstins": invalid}
+            "blocking": stats, "invalid_gstins": invalid, "config": cfg}
 
 
 # ----------------------------------------------------------------------------- evaluation

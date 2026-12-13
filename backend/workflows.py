@@ -330,7 +330,7 @@ STOP = {"accounts", "account", "buying", "buy", "buyers", "buyer", "customers", 
         "the", "who", "that", "have", "has", "recent", "open", "orders", "order", "spend", "spending", "spent", "no", "without",
         "of", "for", "a", "an", "any", "all", "show", "me", "list", "find", "tickets", "ticket", "support", "companies", "company",
         "labs", "lab", "plus", "&", "on", "at", "to", "is", "are", "than", "more", "less", "above", "below", "over", "under",
-        "purchases", "purchased", "bought", "region", "hub", "hubs", "unresolved", "issues", "rma", "ltd", "pvt"}
+        "purchases", "purchased", "products", "product", "lifetime", "revenue", "value", "which", "where", "whose", "since", "last", "past", "days", "months", "complaints", "complaint", "lakh", "lakhs", "crore", "rs", "inr", "₹", "bought", "region", "hub", "hubs", "unresolved", "issues", "rma", "ltd", "pvt"}
 
 
 def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
@@ -384,7 +384,36 @@ def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
                 if not any(f["type"] == "trigger" and f["value"] == kind for f in facets):
                     facets.append({"type": "trigger", "value": kind, "label": f"Recent {kind} (≤120d)"})
                 take(*m.span())
-    if re.search(r"open (support )?tickets?|unresolved|support issues|\brma\b|open rma", q):
+    # explicit PIN codes
+    for m in re.finditer(r"\b([1-9]\d{5})\b", q):
+        if free(*m.span()):
+            geo = {"kind": "pin", "value": m.group(1), "label": f"PIN {m.group(1)}"}
+            if not any(f["type"] == "geo" and f["value"] == geo for f in facets):
+                facets.append({"type": "geo", "value": geo, "label": geo["label"]})
+            take(*m.span())
+    # purchase date window
+    m = re.search(r"\b(?:in the |within the )?(?:last|past)\s+(\d{1,4})\s*(day|days|month|months|year|years)\b", q)
+    if m and free(*m.span()):
+        n, unit = int(m.group(1)), m.group(2)
+        days = n * (365 if unit.startswith("year") else 30 if unit.startswith("month") else 1)
+        facets.append({"type": "purchased_within_days", "value": days, "label": f"Purchased in last {n} {unit}"})
+        take(*m.span())
+    m = re.search(r"\b(?:since|after|from)\s+(20\d\d)(?:-(\d\d))?\b", q)
+    if m and free(*m.span()):
+        since = f"{m.group(1)}-{m.group(2) or '01'}-01"
+        facets.append({"type": "purchased_since", "value": since, "label": f"Purchased since {since[:7]}"})
+        take(*m.span())
+    # customer status
+    if re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q):
+        facets.append({"type": "status", "value": "dormant", "label": "Dormant (no order in 180d)"})
+        take(*re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q).span())
+    elif re.search(r"\bactive (customers?|accounts?|buyers?)\b", q):
+        facets.append({"type": "status", "value": "active", "label": "Active (ordered in 180d)"})
+        take(*re.search(r"\bactive\b", q).span())
+    if re.search(r"\b(no|without) (open )?(support )?(tickets?|complaints?|issues)\b", q):
+        facets.append({"type": "no_open_tickets", "value": True, "label": "No open support tickets"})
+        take(*re.search(r"\b(no|without) (open )?(support )?(tickets?|complaints?|issues)\b", q).span())
+    elif re.search(r"open (support )?tickets?|unresolved|support issues|\brma\b|open rma|complaints?", q):
         facets.append({"type": "open_tickets", "value": True, "label": "Open support tickets"})
     residual = []
     for m in re.finditer(r"[^\s]+", q):
@@ -429,6 +458,10 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
     mins = [float(f["value"]) for f in facets if f["type"] == "min_spend"]
     maxs = [float(f["value"]) for f in facets if f["type"] == "max_spend"]
     need_tickets = any(f["type"] == "open_tickets" for f in facets)
+    no_tickets = any(f["type"] == "no_open_tickets" for f in facets)
+    within = [int(f["value"]) for f in facets if f["type"] == "purchased_within_days"]
+    since = [str(f["value"]) for f in facets if f["type"] == "purchased_since"]
+    statuses = {f["value"] for f in facets if f["type"] == "status"}
 
     rows = []
     for acc in state.active_accounts():
@@ -449,6 +482,16 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
             continue
         open_t = [t for t in acc["tickets"] if t["status"] != "Resolved"]
         if need_tickets and not open_t:
+            continue
+        if no_tickets and open_t:
+            continue
+        if within and days_ago(acc["last_order_date"]) > min(within):
+            continue
+        if since and not any(i["date"] >= max(since) for i in acc["invoices"]):
+            continue
+        if "dormant" in statuses and days_ago(acc["last_order_date"]) <= 180:
+            continue
+        if "active" in statuses and days_ago(acc["last_order_date"]) > 180:
             continue
         if fts_ids is not None and acc["account_id"] not in fts_ids:
             continue
