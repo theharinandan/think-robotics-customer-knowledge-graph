@@ -4,7 +4,7 @@ import { api, type LineageField, type Pair } from '../lib/api'
 import { useUi, type DrawerTarget } from '../lib/ui-store'
 import { Link } from '../lib/router'
 import { fmtDate, inr, SOURCE_LABEL } from '../lib/format'
-import { Badge, EvChip, EvList, GstinPill, HonestyBadge, Loading, ErrorBox, SourceTag, cx } from './ui'
+import { Badge, EvChip, EvList, GstinPill, HonestyBadge, Loading, ErrorBox, OriginBadge, SourceTag, cx } from './ui'
 
 interface EvidenceResp {
   id: string; record_id: string; ev: string; source: string; title: string
@@ -13,6 +13,24 @@ interface EvidenceResp {
   gstin_check: { gstin: string; valid: boolean; errors: string[]; state_name: string | null; pan: string | null; pan_status: string | null } | null
   resolution_links: (Pair & { other: string; other_source: string; other_name: string })[]
   survivorship_wins: LineageField[]; badge: string
+  origin?: string; origin_label?: string; external_id?: string | null; ingested_at?: string | null
+  batch?: { id: number; source: string; channel: string; filename: string | null; status: string; created_at: string } | null
+  raw_values?: Record<string, unknown> | null; normalized?: Record<string, unknown>; transformations?: string[]
+  data_quality?: { level: 'ok' | 'warning' | 'error'; text: string }[]
+}
+
+function RawVsNormalized({ raw, norm }: { raw: Record<string, unknown>; norm: Record<string, unknown> }) {
+  const keys = Object.keys(raw).filter((k) => raw[k] !== null && raw[k] !== '' && typeof raw[k] !== 'object')
+  if (!keys.length) return null
+  return (
+    <table className="w-full text-[11.5px]"><thead><tr className="text-left text-slate-500"><th className="py-1 font-medium">Field</th><th className="font-medium">As received</th><th className="font-medium">Stored</th></tr></thead>
+      <tbody>{keys.map((k) => {
+        const n = norm[k]
+        const changed = n !== undefined && n !== null && String(n) !== String(raw[k])
+        return <tr key={k} className="border-t border-slate-100 align-top dark:border-slate-800"><td className="py-1 pr-2 text-slate-500">{k}</td><td className="num break-all pr-2">{String(raw[k])}</td>
+          <td className={cx('num break-all', changed && 'text-cobalt dark:text-blue-300')}>{n === undefined ? '' : String(n ?? '')}</td></tr>
+      })}</tbody></table>
+  )
 }
 
 function Row({ k, v, mono }: { k: string; v: unknown; mono?: boolean }) {
@@ -68,10 +86,15 @@ function EvidenceView({ id }: { id: string }) {
   return (
     <div className="space-y-5">
       <div>
-        <div className="flex flex-wrap items-center gap-1.5"><SourceTag source={d.source} /><Badge mono>{d.ev}</Badge><Badge mono>{d.record_id}</Badge>{r.ingested ? <Badge tone="review">Live-ingested</Badge> : null}</div>
+        <div className="flex flex-wrap items-center gap-1.5"><SourceTag source={d.source} /><Badge mono>{d.ev}</Badge><Badge mono>{d.record_id}</Badge><OriginBadge origin={d.origin} /></div>
         <h3 className="mt-2 text-[15px] font-semibold leading-snug">{d.title}</h3>
-        <div className="mt-1 text-[12px] text-slate-500">{fmtDate(r.event_date)} · {SOURCE_LABEL[d.source]}</div>
+        <div className="mt-1 text-[12px] text-slate-500">{fmtDate(r.event_date)} · {SOURCE_LABEL[d.source]}{d.ingested_at ? ` · received ${fmtDate(d.ingested_at)}` : ''}</div>
+        {d.origin === 'synthetic' && <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Synthetic demonstration record. It is not a real Think Robotics customer, invoice or ticket.</p>}
+        {d.source === 'PUBLIC_EVIDENCE' && d.origin === 'news' && <p className="mt-2 rounded-lg bg-teal-50 px-2.5 py-1.5 text-[11.5px] text-teal-800 dark:bg-teal-950/40 dark:text-teal-300">Third-party report, not verified by Think Robotics. Treat it as a lead for a conversation, not a fact.</p>}
       </div>
+      {d.data_quality && d.data_quality.length > 0 && (
+        <ul className="space-y-1">{d.data_quality.map((q, i) => <li key={i} className={cx('rounded px-2 py-1 text-[11.5px]', q.level === 'error' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300' : q.level === 'warning' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300')}>{q.text}</li>)}</ul>
+      )}
       {d.account && (
         <Link to={d.account.kind === 'prospect' ? '/leads' : `/briefs/${d.account.account_id}`} className="flex items-center justify-between rounded-lg border border-hairline px-3 py-2 text-[13px] hover:border-blue-200 hover:bg-blue-50/40 dark:border-slate-700">
           <span><span className="eyebrow block">Resolved to golden account</span><span className="font-medium">{d.account.name}</span></span>
@@ -96,6 +119,27 @@ function EvidenceView({ id }: { id: string }) {
               <li className="text-[11.5px] text-slate-500">Quarantined — excluded from GSTIN/PAN auto-merging.</li></ul>
           )}
           <HonestyBadge text={d.badge} />
+        </section>
+      )}
+      {(d.batch || d.external_id) && (
+        <section>
+          <div className="eyebrow mb-1.5">Origin</div>
+          <dl className="divide-y divide-slate-100 dark:divide-slate-800">
+            <Row k="External id" v={d.external_id} mono />
+            {d.batch && <Row k="Batch" v={`#${d.batch.id} · ${d.batch.channel}${d.batch.filename ? ` · ${d.batch.filename}` : ''} · ${d.batch.status}`} />}
+          </dl>
+        </section>
+      )}
+      {d.raw_values && d.normalized && (
+        <section>
+          <div className="eyebrow mb-1.5">Raw versus normalised</div>
+          <RawVsNormalized raw={d.raw_values} norm={d.normalized} />
+        </section>
+      )}
+      {d.transformations && d.transformations.length > 0 && (
+        <section>
+          <div className="eyebrow mb-1.5">Transformations applied</div>
+          <ol className="list-decimal space-y-0.5 pl-5 text-[11.5px] text-slate-600 dark:text-slate-400">{d.transformations.map((t, i) => <li key={i}>{t}</li>)}</ol>
         </section>
       )}
       <section>
@@ -142,6 +186,12 @@ function LineageView({ accountId, field }: { accountId: number; field: string })
         <div className="text-[14px] font-semibold">{l.golden_value}</div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]"><SourceTag source={l.winning_source} /><EvChip id={l.source_record_id} /><span className="text-slate-500">trust {l.trust_rank} · {fmtDate(l.updated_at)}</span></div>
         <div className="mt-2 text-[11.5px] text-slate-600 dark:text-slate-400">Rule: {l.rule}</div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {l.confidence !== undefined && <Badge tone={l.confidence >= 0.9 ? 'verified' : l.confidence >= 0.6 ? 'cobalt' : 'review'} mono>confidence {Math.round(l.confidence * 100)}%</Badge>}
+          {l.conflict && <Badge tone="review">Sources disagree</Badge>}
+          {l.override_id && <Badge tone="violet">Manual correction</Badge>}
+        </div>
+        {l.previous_value && <div className="mt-2 text-[11.5px] text-slate-500">Previous value: <span className="font-medium">{l.previous_value}</span>{l.previous_source ? ` (${SOURCE_LABEL[l.previous_source] ?? l.previous_source})` : ''}</div>}
       </div>
       <div>
         <div className="eyebrow mb-1.5">Competing values ({l.competing_values.length})</div>

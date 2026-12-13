@@ -206,7 +206,7 @@ def brief(account_id: int, enhance: bool = False, user: User = Depends(require("
     acc = st.accounts[account_id]
     res["data_origin"] = sorted({st.records[r].get("origin") or "synthetic" for r in acc["record_ids"]})
     res["overrides"] = [dict(r) for r in conn.execute(
-        "SELECT o.id, o.field, o.value, o.previous_value, o.reason, o.created_at, u.email AS user_email "
+        "SELECT o.id, o.field, o.value, o.previous_value, o.reason, o.created_at, o.revoked_at, u.email AS user_email "
         "FROM field_overrides o LEFT JOIN users u ON u.id = o.user_id WHERE o.anchor = ? ORDER BY o.id DESC",
         (acc["anchor"],)).fetchall()]
     res["assigned_to"] = [dict(r) for r in conn.execute(
