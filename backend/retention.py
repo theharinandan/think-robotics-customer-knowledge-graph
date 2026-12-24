@@ -66,6 +66,8 @@ def erase_account(conn: db.Conn, account_id: int, user: User, reason: str, ip: s
         conn.execute(f"DELETE FROM raw_records WHERE record_id IN ({ph})", params)  # noqa: S608
     conn.execute("DELETE FROM field_overrides WHERE anchor = ?", (acc["anchor"],))
     conn.execute("DELETE FROM signal_feedback WHERE account_id = ?", (account_id,))
+    conn.execute("DELETE FROM quotes WHERE account_id = ?", (account_id,))
+    conn.executemany("DELETE FROM web_sessions WHERE session_id = ?", [(v["session_id"],) for v in st.visits(account_id)])
     conn.commit()
     run_pipeline(conn)
     audit.record(conn, "privacy.account_erased", user, entity_type="account", entity_id=account_id,

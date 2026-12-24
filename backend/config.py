@@ -74,6 +74,16 @@ class Settings:
     retention_days_sessions: int = field(default_factory=lambda: _int("SUTRA_RETENTION_DAYS_SESSIONS", 30))
     mask_pii_for_roles: list[str] = field(default_factory=lambda: _list("SUTRA_MASK_PII_ROLES", "analyst"))
 
+    # Key for one-way hashes of IP addresses and erased identifiers. Set it explicitly when running
+    # more than one instance; otherwise a random key is created once in data/hash.key.
+    hash_key: str | None = field(default_factory=lambda: os.environ.get("SUTRA_HASH_KEY"))
+
+    # ---- quoting
+    supplier_name: str = field(default_factory=lambda: os.environ.get("SUTRA_SUPPLIER_NAME", "Think Robotics (Atlantis Robotics Pvt. Ltd.)"))
+    supplier_state: str = field(default_factory=lambda: os.environ.get("SUTRA_SUPPLIER_STATE", "07"))  # GST state code; registered office is in Delhi
+    discount_approval_above: float = field(default_factory=lambda: float(os.environ.get("SUTRA_DISCOUNT_APPROVAL_ABOVE", "8")))
+    quote_validity_days: int = field(default_factory=lambda: _int("SUTRA_QUOTE_VALIDITY_DAYS", 15))
+
     # ---- integrations (all optional)
     gst_provider: str = field(default_factory=lambda: os.environ.get("SUTRA_GST_PROVIDER", "none"))
     gst_api_url: str | None = field(default_factory=lambda: os.environ.get("SUTRA_GST_API_URL"))

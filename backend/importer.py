@@ -447,8 +447,10 @@ def create_batch(conn: db.Conn, source: str, filename: str, content: bytes, user
                  "VALUES (?,?,?,?,?,?,?,?,?,?)", (source, "file", (filename or "upload")[:255], sha, "uploaded", json.dumps(mapping),
                                                  len(rows), user_id, iso(), json.dumps({"headers": headers, "signature": sig})))
     bid = int(conn.execute("SELECT MAX(id) AS m FROM import_batches").fetchone()["m"])
+    from .privacy import filter_text
     conn.executemany("INSERT INTO import_rows(batch_id, row_no, raw, normalized, status) VALUES (?,?,?,?,?)",
-                     [(bid, i + 2, json.dumps(r, ensure_ascii=False), "{}", "pending") for i, r in enumerate(rows)])
+                     [(bid, i + 2, json.dumps(r, ensure_ascii=False), "{}", "pending")
+                      for i, r in enumerate(json.loads(filter_text(conn, json.dumps(rows, ensure_ascii=False))))])
     conn.commit()
     return {"batch_id": bid, "headers": headers, "rows": len(rows), "suggested_mapping": mapping, "fields": fields_for(source),
             "required": REQUIRED.get(source, []), "sample": rows[:5],

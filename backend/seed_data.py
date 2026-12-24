@@ -52,6 +52,16 @@ CATALOG: dict[str, dict[str, Any]] = {
     "SVC-BULK-SOURCING": {"name": "Component & Machinery Bulk Sourcing Contract", "price": 180000.0, "category": "Sourcing & Turnkey"},
 }
 
+# Current list prices where they differ from the price on past invoices. Read from public product pages
+# on thinkrobotics.com, 24 Dec 2026. Past invoices keep the price that was charged. Everything else in
+# the catalogue is a demo price: replace it with the real price list before quoting a customer.
+LIST_PRICES = {"JETSON-ORIN-NANO-SUPER": 49999.99, "JETSON-ORIN-NX-16": 82529.99, "JETSON-AGX-ORIN-64": 396299.99}
+
+
+def list_price(sku: str) -> float:
+    return LIST_PRICES.get(sku, CATALOG[sku]["price"])
+
+
 QTY_RANGE = {
     "JETSON-ORIN-NANO-SUPER": (2, 14), "JETSON-ORIN-NX-16": (2, 10), "JETSON-AGX-ORIN-64": (1, 4),
     "SIMA-DEVKIT-3": (1, 4), "RPI5-8G-IND": (5, 40), "ESP32-S3-AI-MIC": (10, 80),
@@ -204,6 +214,32 @@ def _slug(brand: str) -> str:
 
 def _rand_date(rng: random.Random, start: date, end: date) -> date:
     return start + timedelta(days=rng.randint(0, (end - start).days))
+
+
+def _conflict_pack(meta: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Late enquiries that disagree with what is on file, one per kind of trouble. Hand-written and appended after
+    the shuffled records, so no existing evidence number moves."""
+    def rfq(no: int, key: str, name: str, hub: str, ago: int, sku: str, qty: int, **kw: Any) -> dict[str, Any]:
+        h = HUBS[hub]
+        d = (SYNTHETIC_REFERENCE_DATE - timedelta(days=ago)).isoformat()
+        return {"source": "WEB_RFQ", "entity_label": key, "name": name, "city": h["city"], "area": h["area"], "state_code": h["state"], "pin": h["pin"], "event_date": d,
+                "payload": {"rfq_no": f"RFQ-95{no:02d}", "status": "Open", "channel": "Website form", "items": [{"sku": sku, "name": CATALOG[sku]["name"], "qty": qty}],
+                            "est_value": round(list_price(sku) * qty, 2)}, **kw}
+    vayu = meta["A01"]["gstins"]["BLR-YEL"]
+    return [
+        # same company, new personal e-mail and new mobile: a person has to decide
+        rfq(1, "A18", "Krishi Drone Works", "HYD-HIT", 6, "DRONE-SURVEY-KIT", 3, email="krishidrones.accounts@gmail.com", phone="+91 70000 00118", contact_name="Accounts desk"),
+        rfq(2, "A22", "Swayam Mobility A.I.", "BLR-BEL", 9, "LIDAR-SS-2D3D", 4, email="swayam.purchase@yahoo.com", phone="+91 70000 00122", contact_name="Purchase desk"),
+        rfq(3, "A43", "Akaash Maping Drones", "GGN-UV", 11, "TR-0615-BLDC-4PK", 40, email="akashmaps@gmail.com", phone="+91 70000 00143", contact_name="Store in-charge"),
+        # misspelt name, one wrong digit in the PIN (560190 does not exist), nothing else to go on
+        rfq(4, "A01", "Vaayu Autonomus Systems", "BLR-YEL", 2, "JETSON-ORIN-NX-16", 6) | {"pin": "560190"},
+        # right company, one wrong character in the GSTIN
+        rfq(5, "A01", "Vayu Autonomous Systems", "BLR-YEL", 4, "JETSON-AGX-ORIN-64", 1, gstin=corrupt_gstin(vayu, "digit"), email=f"stores@{meta['A01']['domain']}"),
+        # looks like Garuda Aerial Intelligence, but the valid GSTIN carries another PAN: must never merge
+        rfq(6, "X01", "Garuda Aerial Intelligence Services", "BLR-YEL", 5, "SIMA-DEVKIT-3", 2, gstin=make_gstin("29", "AAKCG4417L", "1"), email="garudaservices@gmail.com", phone="+91 70000 00148"),
+        # nobody we know: has to stay unknown
+        rfq(7, "X02", "Om Sai Enterprises", "PUN-BHO", 3, "RPI5-8G-IND", 25, email="omsai.ent@rediffmail.com", phone="+91 70000 00999"),
+    ]
 
 
 def generate(rng: random.Random | None = None) -> dict[str, Any]:
@@ -446,6 +482,12 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
         rec["record_id"] = rid
         rec["seq"] = seq
         out.append(rec)
+    blank = {k: None for k in records[0]}
+    for rec in _conflict_pack(entity_meta):
+        oi, seq = len(records), len(records) + 1
+        records.append({**blank, **rec})
+        rid_of[oi] = f"SRC-{seq:04d}"
+        out.append({**records[oi], "record_id": rid_of[oi], "seq": seq})
 
     # ---------------- ground truth pairs
     by_entity: dict[str, list[str]] = {}
@@ -491,6 +533,11 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
         for a, b in combinations([rid_of[i] for i in group], 2):
             put(a, b, "nonmatch", case)
 
+    for ea, eb in (("X01", "A48"),):
+        for a in by_entity[ea]:
+            for b in by_entity[eb]:
+                put(a, b, "nonmatch", "SAME_NAME_OTHER_PAN_NEGATIVE")
+
     gt_rows = [(a, b, lab, case) for (a, b), (lab, case) in sorted(gt.items())]
     return {"records": out, "ground_truth": gt_rows, "entity_meta": entity_meta}
 
@@ -510,8 +557,10 @@ def seed_database(conn) -> dict[str, int]:
           SYNTHETIC_REFERENCE_DATE.isoformat()) for r in data["records"]],
     )
     conn.executemany("INSERT INTO ground_truth_pairs(rec_a, rec_b, label, case_type) VALUES (?,?,?,?)", data["ground_truth"])
+    from . import web_sessions
+    visits = web_sessions.seed(conn, data)
     conn.commit()
-    return {"records": len(data["records"]), "ground_truth_pairs": len(data["ground_truth"])}
+    return {"web_sessions": visits, "records": len(data["records"]), "ground_truth_pairs": len(data["ground_truth"])}
 
 
 def demo_presets() -> list[dict[str, Any]]:

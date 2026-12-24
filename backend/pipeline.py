@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+from . import confidence, pins, web_sessions
 from . import database as db
 from .entity_resolution import evaluate, resolve
 from .gstin_utils import validate_gstin
@@ -130,7 +131,7 @@ def build_account(account_id: int, kind: str, anchor: str, members: list[dict[st
         "vertical": g.get("vertical") or "Unclassified", "city": g.get("city"), "area": g.get("area"),
         "state_code": g.get("state_code"), "state_name": g.get("state_name"), "pin": g.get("pin"), "region": region,
         "domain": g.get("primary_email_domain") or g.get("website"), "phone": g.get("phone"), "website": g.get("website"),
-        "gstin_branches": g["gstin_branches"], "lineage": g["lineage"],
+        "gstin_branches": g["gstin_branches"], "lineage": g["lineage"], "unknown_fields": g["unknown_fields"],
         "record_ids": [r["record_id"] for r in members], "source_counts": dict(src_counts),
         "invoices": invoices, "tickets": tickets, "rfqs": rfqs, "public_signals": public,
         "contacts": list(contacts.values()),
@@ -177,6 +178,7 @@ def apply_overrides(acc: dict[str, Any], overrides: list[dict[str, Any]]) -> Non
             acc["state_name"] = state_name(o["value"]) if o["value"] else None
         acc["lineage"][lkey] = {
             "field": lkey, "label": (prior or {}).get("label") or f.replace("_", " ").title(), "golden_value": o["value"],
+            "level": "Confirmed", "agree": ["MANUAL_CORRECTION"], "disagree": [], "single_source": False, "unknown": 0.0,
             "winning_source": "MANUAL_CORRECTION", "source_record_id": f"OVR-{o['id']}", "updated_at": o["created_at"],
             "trust_rank": 6, "rule": f"Reviewer correction by {o.get('user_email') or 'user'}: {o['reason']}",
             "confidence": 1.0, "conflict": prev not in (None, o["value"]), "override_id": o["id"],
@@ -222,6 +224,11 @@ def run_pipeline(conn: db.Conn) -> dict[str, Any]:
         else:
             order = sorted(provisional, key=lambda x: x[0]["anchor"])
         overrides = load_overrides(conn)
+        edges_of: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        cluster_no = {rid: i for i, c in enumerate(res["clusters"]) for rid in c}
+        for p in res["pairs"]:
+            if cluster_no[p["rec_a"]] == cluster_no[p["rec_b"]] and (p["band"] == "auto" or p["status"] == "approved"):
+                edges_of[cluster_no[p["rec_a"]]].append(p)
         next_id = max(keys.values(), default=0) + 1
         accounts: list[dict[str, Any]] = []
         for cl, acc in order:
@@ -233,6 +240,12 @@ def run_pipeline(conn: db.Conn) -> dict[str, Any]:
                 db.upsert(conn, "account_keys", {"anchor": cl["anchor"]}, {"account_id": aid})
             acc["account_id"] = aid
             apply_overrides(acc, overrides.get(cl["anchor"], []))
+            acc["identity"] = confidence.identity(acc["record_ids"], edges_of.get(cluster_no[cl["anchor"]], []), bool(acc["pan"]))
+            acc["pin_check"] = pins.check(acc["pin"], acc["state_code"], acc["city"])
+            acc["pin_issues"] = [{"ev": f"EV-{r['seq']:04d}", **{k: v for k, v in chk.items() if k in ("pin", "status", "note")},
+                                  "suggestion": next(({"pin": x["pin"], "why": x["why"], "confidence": x["confidence"]} for x in chk["suggestions"][:1]), None)}
+                                 for r in cl["members"] if r.get("pin") for chk in [pins.check(r["pin"], r.get("state_code"), r.get("city"), {acc["pin"]: 2} if acc["pin"] else None)]
+                                 if chk["status"] in ("unlisted", "conflict")]
             accounts.append(acc)
         accounts.sort(key=lambda a: a["account_id"])
 
@@ -314,6 +327,10 @@ class State:
     pruned: list[dict[str, Any]]
     invalid_gstins: list[dict[str, Any]]
     ev_index: dict[str, str] = field(default_factory=dict)
+    sessions: list[dict[str, Any]] = field(default_factory=list)  # website visits, already attributed (or honestly not)
+
+    def visits(self, account_id: int) -> list[dict[str, Any]]:
+        return [s for s in self.sessions if s["account_id"] == account_id]
 
     def active_accounts(self) -> list[dict[str, Any]]:
         return [a for a in self.accounts.values() if a["kind"] == "account"]
@@ -329,6 +346,7 @@ class State:
                    [p for p in self.pairs if p["rec_a"] in rec_ids and p["rec_b"] in rec_ids], [],
                    [i for i in self.invalid_gstins if i["record_id"] in rec_ids])
         st.ev_index = {k: v for k, v in self.ev_index.items() if v in rec_ids}
+        st.sessions = [s for s in self.sessions if s["account_id"] in accs]
         return st
 
 
@@ -349,6 +367,7 @@ def get_state(conn: db.Conn) -> State:
         st = State(version, records, accounts, account_of, db.get_meta(conn, "metrics", {}),
                    pairs, db.get_meta(conn, "pruned", []), db.get_meta(conn, "invalid_gstins", []))
         st.ev_index = {f"EV-{r['seq']:04d}": rid for rid, r in records.items()}
+        st.sessions = web_sessions.attribute(web_sessions.load(conn), list(accounts.values()), records)
         _CACHE.clear()
         _CACHE[version] = st
         return st
@@ -357,7 +376,8 @@ def get_state(conn: db.Conn) -> State:
 RESET_TABLES = (
     "record_cluster", "import_rows", "sync_runs", "webhook_events", "news_items", "raw_records", "import_batches",
     "ground_truth_pairs", "gstin_checks", "pair_scores", "review_decisions", "account_assignments", "field_overrides",
-    "signal_feedback", "account_keys", "accounts", "promotions", "meta", "accounts_fts",
+    "signal_feedback", "account_keys", "accounts", "promotions", "meta", "accounts_fts", "web_sessions", "quotes",
+    "privacy_suppressions",
 )
 SOURCES = ("CRM_MASTER", "ERP_GST_INVOICE", "SUPPORT_TICKET", "WEB_RFQ", "PUBLIC_EVIDENCE")
 
@@ -388,7 +408,9 @@ def ingest_records(conn: db.Conn, items: list[dict[str, Any]], origin: str = "ma
                    batch_id: int | None = None) -> list[dict[str, Any]]:
     """Append raw records. Each item may carry ``_external_id``, ``_raw`` (untouched source row)
     and ``_transformations`` (normalisation log) for lineage. Nothing is ever overwritten."""
+    from .privacy import filter_incoming
     with _LOCK:
+        items = filter_incoming(conn, items)
         seq = int(conn.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM raw_records").fetchone()["m"])
         now = datetime.now().isoformat(timespec="seconds")
         out = []

@@ -67,12 +67,14 @@ PERMISSIONS: dict[str, str] = {
     "audit:view": "View audit history and data lineage",
     "data:export": "Export customer data (CSV / JSON bundles)",
     "users:manage": "Manage users, roles, territories and assignments",
+    "quotes:approve": "Approve quotes with a large discount",
+    "privacy:manage": "Find and delete one person's data",
     "system:admin": "System settings, demo reset, retention purge",
 }
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "super_admin": set(PERMISSIONS),
-    "sales_manager": {"accounts:view", "accounts:edit", "signals:act", "records:import", "audit:view", "data:export"},
+    "sales_manager": {"accounts:view", "accounts:edit", "signals:act", "records:import", "audit:view", "data:export", "quotes:approve", "privacy:manage"},
     "sales_rep": {"accounts:view", "signals:act"},
     "data_reviewer": {"accounts:view", "accounts:edit", "records:import", "merges:approve", "audit:view"},
     "analyst": {"accounts:view", "audit:view", "data:export"},

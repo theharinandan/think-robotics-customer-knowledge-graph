@@ -23,6 +23,7 @@ from .pipeline import bootstrap
 from .routes import auth as auth_routes
 from .routes import core as core_routes
 from .routes import integrations as integration_routes
+from .routes import sales as sales_routes
 from .security import client_ip, limiter
 
 DIST = ROOT / "frontend" / "dist"
@@ -152,6 +153,7 @@ async def http_error(request: Request, exc: StarletteHTTPException):
 app.include_router(auth_routes.router)
 app.include_router(auth_routes.users_router)
 app.include_router(core_routes.router)
+app.include_router(sales_routes.router)
 app.include_router(integration_routes.router)
 app.include_router(integration_routes.public)
 

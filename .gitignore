@@ -31,3 +31,4 @@ Thumbs.db
 data/initial-admin-password.txt
 data/*.legacy.db*
 backups/
+data/hash.key

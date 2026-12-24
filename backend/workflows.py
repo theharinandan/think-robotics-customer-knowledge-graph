@@ -14,7 +14,7 @@ from typing import Any
 from . import database as db
 from .gstin_utils import HONESTY_BADGE
 from .pipeline import State
-from .seed_data import CATALOG, HUBS, REFERENCE_DATE
+from .seed_data import CATALOG, HUBS, REFERENCE_DATE, list_price
 
 NANO, NX, AGX = "JETSON-ORIN-NANO-SUPER", "JETSON-ORIN-NX-16", "JETSON-AGX-ORIN-64"
 JETSONS = {NANO, NX, AGX}
@@ -39,7 +39,7 @@ def inr(v: float) -> str:
 
 def sku_card(sku: str) -> dict[str, Any]:
     c = CATALOG[sku]
-    return {"sku": sku, "name": c["name"], "unit_price": c["price"], "category": c["category"]}
+    return {"sku": sku, "name": c["name"], "unit_price": list_price(sku), "category": c["category"]}
 
 
 # ============================================================================ Workflow 4: Next-Need Signals
@@ -63,7 +63,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         trig = sorted(recent_triggers, key=lambda p: days_ago(p["date"]))
         age = days_ago(trig[0]["date"])
         units = max(4, min(24, skus[NANO]["qty"]))
-        value = units * CATALOG[NX]["price"] + CATALOG["SVC-PCB-STACK"]["price"]
+        value = units * list_price(NX) + list_price("SVC-PCB-STACK")
         conf = min(0.95, 0.62 + 0.3 * float(trig[0].get("confidence") or 0.7))
         out.append({
             "rule": "PROTOTYPE_TO_PRODUCTION", "title": "Prototyping-to-Production Upgrade",
@@ -77,7 +77,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
     has_compute = [s for s in skus if s in JETSONS or s == "COBOT-6DOF-KIT"]
     if has_compute and not (VISION & set(skus)):
         units = max(2, min(8, sum(skus[s]["qty"] for s in has_compute)))
-        value = units * (CATALOG["ARDUCAM-STEREO-IND"]["price"] + CATALOG["LIDAR-SS-2D3D"]["price"])
+        value = units * (list_price("ARDUCAM-STEREO-IND") + list_price("LIDAR-SS-2D3D"))
         age = days_ago(acc["last_order_date"])
         out.append({
             "rule": "PERCEPTION_STACK", "title": "Perception Stack Completion",
@@ -92,7 +92,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
     drone_invoices = [i for i in acc["invoices"] if any(l["sku"] in DRONE_SKUS for l in i["lines"])]
     if len(drone_invoices) >= 2:
         age = days_ago(drone_invoices[-1]["date"])
-        value = CATALOG["SVC-BULK-SOURCING"]["price"] + 2 * CATALOG["SVC-3DP-BATCH"]["price"]
+        value = list_price("SVC-BULK-SOURCING") + 2 * list_price("SVC-3DP-BATCH")
         out.append({
             "rule": "DRONE_FLEET_SCALING", "title": "Drone Fleet Scaling",
             "rationale": f"{len(drone_invoices)} repeat orders of brushless motor packs / survey drone kits — fleet is scaling past hobby-volume buying.",
@@ -106,7 +106,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
               (acc["vertical"].startswith("STEAM") and p["kind"] == "Launch")]
     if grants:
         g = sorted(grants, key=lambda p: days_ago(p["date"]))[0]
-        value = 2 * CATALOG["SVC-BUILDBOX"]["price"] + 6 * CATALOG["YIHUA-938D"]["price"]
+        value = 2 * list_price("SVC-BUILDBOX") + 6 * list_price("YIHUA-938D")
         out.append({
             "rule": "LAB_TURNKEY_EXPANSION", "title": "Lab & Turnkey Expansion",
             "rationale": f"{g['kind']} announced {days_ago(g['date'])} days ago — new lab seats need turnkey kits and soldering benches.",
@@ -657,7 +657,7 @@ def discover_leads(state: State) -> dict[str, Any]:
                 ],
                 "budget_note": f"Lifetime spend {inr(a['lifetime_revenue'])}", "reasoning": reasoning,
                 "recommended_bundle": [sku_card(sku)], "lookalikes": [{"account_id": u["account_id"], "name": u["name"]} for u in top_users],
-                "evidence": list(dict.fromkeys(ev)), "triggers": recent, "est_value": round(CATALOG[sku]["price"] * (3 if CATALOG[sku]["price"] < 100000 else 1), 2),
+                "evidence": list(dict.fromkeys(ev)), "triggers": recent, "est_value": round(list_price(sku) * (3 if list_price(sku) < 100000 else 1), 2),
                 "promotable": False,
             })
     ws.sort(key=lambda l: -l["score"])
@@ -694,9 +694,9 @@ def outreach_brief(state: State, lead_id: str) -> dict[str, Any] | None:
         lines.append(f"Saw \"{trig['title']}\" ({trig['date']}) [{trig['ev']}] — congratulations.")
     for r in lead["reasoning"][:2]:
         lines.append(r)
-    lines += ["", f"Teams like yours typically pair this stage with **{bundle}**. As an authorised NVIDIA partner with PCB, 3D-printing "
-              f"and Build Box services under one roof, Think Robotics can ship a pilot bundle (~{inr(lead['est_value'])}) to "
-              f"{lead.get('area') or lead.get('city')} within a week.", "",
+    lines += ["", f"Teams like yours typically pair this stage with **{bundle}**. Think Robotics can supply the hardware along with PCB, "
+              f"3D-printing and Build Box services, so you deal with one supplier. A pilot bundle would be about "
+              f"{inr(lead['est_value'])}; we will confirm stock and the delivery date for {lead.get('area') or lead.get('city')} in the quote.", "",
               "Open to a 20-minute technical call this week?", "", "— Think Robotics B2B Desk", "",
               "Evidence: " + " ".join(f"[{e}]" for e in lead["evidence"])]
     return {"lead_id": lead_id, "subject": subject, "markdown": "\n".join(lines), "evidence": lead["evidence"]}

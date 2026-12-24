@@ -1,0 +1,316 @@
+"""Finals features: hard matching, honest confidence, ask-anything, money list, quotes, visits, outage, privacy."""
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import pytest
+
+from backend import benchmark, confidence, pins
+from backend import database as db
+from backend.entity_resolution import different_business, fold_name, name_similarity, resolve
+from backend.gstin_utils import make_gstin
+
+
+@pytest.fixture(scope="module")
+def bench():
+    return benchmark.run(seed=4242, records=900, sweep=True)
+
+
+@pytest.fixture()
+def fresh(client):
+    client.post("/api/admin/reset")
+    return client
+
+
+def ask(c, q):
+    r = c.get("/api/ask", params={"q": q})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+# ---------------------------------------------------------------- names, PINs, confidence
+def test_indian_spelling_variants_fold_together():
+    assert fold_name("Shree Laxmi Engg. Pvt Ltd") == fold_name("Sri Lakshmi Engineering")
+    assert name_similarity("Vishwakarma Automation", "Viswakarma Automation LLP") >= 0.9
+    assert different_business(fold_name("Rudra Industries"), fold_name("Rudra Mechatronics"))
+    assert not different_business(fold_name("Rudra Industries"), fold_name("Rudra Inds."))
+
+
+def test_pin_with_a_wrong_digit_is_repaired_only_when_clear():
+    fix = pins.check("650100", "29", "Bengaluru")
+    assert fix["status"] == "unlisted" and fix["suggestions"][0]["pin"] == "560100"
+    vague = pins.check("560190", "29", "Bengaluru")
+    assert vague["suggestions"][0]["confidence"] < 0.6  # several real PINs fit, so it does not pretend to know
+    assert pins.check("411026", "29")["status"] == "conflict"
+    assert pins.check("560100", "29", "Bengaluru")["status"] == "ok"
+
+
+def test_agreement_raises_confidence_and_conflict_lowers_it():
+    day = date(2026, 12, 6)
+    one = [{"value": "560100", "source": "CRM_MASTER", "observed": "2026-11-01"}]
+    two = one + [{"value": "560100", "source": "ERP_GST_INVOICE", "observed": "2026-11-20"}]
+    fight = two + [{"value": "411026", "source": "SUPPORT_TICKET", "observed": "2026-12-01"}]
+    a, b, c = (confidence.fact("pin", "560100", o, day)["confidence"] for o in (one, two, fight))
+    assert b > a and b > c
+    old = [{**one[0], "observed": "2021-01-01"}]
+    assert confidence.fact("pin", "560100", old, day)["confidence"] < a
+    assert confidence.fact("pin", "560100", one * 10, day)["confidence"] == a  # repeats inside one system prove nothing
+
+
+# ---------------------------------------------------------------- matching on hard data
+def test_hard_benchmark_beats_simple_methods(bench):
+    ours = bench["ours"]
+    assert ours["match_rate"] >= 0.80 and ours["false_merge_rate"] <= 0.06
+    assert all(ours["f1"] > b["f1"] for b in bench["baselines"])
+    e = bench["errors"]
+    assert e["total"] and e["flagged"] / e["total"] >= 0.75  # it knows about most of its own mistakes
+    assert len(bench["curve"]) == 6 and {c["case"] for c in bench["cases"]} == set(benchmark.CASES)
+
+
+def _rec(i, name, **kw):
+    return {"record_id": f"T{i}", "seq": i, "source": "WEB_RFQ", "name": name, "gstin": None, "email": None, "phone": None, "city": "Pune", "state_code": "27", "pin": "411026", "website": None, **kw}
+
+
+def _same(recs, a, b):
+    cl = resolve(recs)["clusters"]
+    return any(a in c and b in c for c in cl)
+
+
+def test_agent_phone_never_joins_companies():
+    recs = [_rec(i, n, phone="9876501234", email="orders@agent.example") for i, n in enumerate(["Rudra Robotics", "Zenith Controls", "Kaveri Drones", "Orbit Instruments"])]
+    assert len(resolve(recs)["clusters"]) == 4
+
+
+def test_same_name_different_pan_never_merges_and_unclear_goes_to_a_person():
+    a = _rec(1, "Shree Ganesh Engineering", gstin=make_gstin("27", "ABCCG1234K", "1"))
+    b = _rec(2, "Shri Ganesh Engg", gstin=make_gstin("27", "XYZCG9876L", "1"))
+    c = _rec(3, "Shree Ganesh Engineering", phone="9822011111")
+    res = resolve([a, b, c])
+    assert len(res["clusters"]) == 3
+    assert any(p["band"] == "review" and "T3" in (p["rec_a"], p["rec_b"]) for p in res["pairs"])
+
+
+def test_lone_fragment_joins_the_only_company_it_fits():
+    a = _rec(1, "Trishul Mechatronics", gstin=make_gstin("27", "ABCCT1234K", "1"))
+    assert _same([a, _rec(2, "Trisul Mechatronics Pvt Ltd", pin="411062")], "T1", "T2")
+
+
+# ---------------------------------------------------------------- demo data
+def test_conflict_pack_behaves(fresh):
+    st = fresh.get("/api/resolution/metrics").json()
+    assert st["over_merged_clusters"] == 0 and st["pending_review_pairs"] == 3
+    ids = {json.loads(p)["rfq"]: a for p, a in _rfq_accounts().items()}
+    vayu = ask(fresh, "vayu")["matches"][0]["account_id"]
+    assert ids["RFQ-9504"] == vayu and ids["RFQ-9505"] == vayu
+    assert ids["RFQ-9506"] != ask(fresh, "Garuda Aerial Intelligence")["matches"][0]["account_id"]
+
+
+def _rfq_accounts():
+    conn = db.connect()
+    try:
+        rows = conn.execute("SELECT r.payload, c.account_id FROM raw_records r JOIN record_cluster c ON c.record_id = r.record_id WHERE r.source = 'WEB_RFQ'").fetchall()
+        return {json.dumps({"rfq": json.loads(r["payload"])["rfq_no"]}): r["account_id"] for r in rows}
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- ask anything
+def test_ask_finds_by_every_identifier(fresh):
+    a = fresh.get("/api/briefs/1").json()
+    g, dom = a["gstin_branches"][0]["gstin"], a["account"]["domain"]
+    for q in (a["account"]["name"], g, g.lower(), a["account"]["pan"], a["account"]["phone"], a["contacts"][0]["email"], f"someone.new@{dom}", dom):
+        r = ask(fresh, q)
+        assert r["status"] == "found" and r["matches"][0]["account_id"] == 1, (q, r)
+
+
+def test_ask_says_maybe_and_unknown(fresh):
+    g = fresh.get("/api/briefs/1").json()["gstin_branches"][0]["gstin"]
+    typo = g[:6] + ("A" if g[6] != "A" else "B") + g[7:]
+    r = ask(fresh, typo)
+    assert r["status"] == "maybe" and r["matches"][0]["account_id"] == 1
+    assert ask(fresh, "random.person@gmail.com")["status"] == "unknown"
+    assert ask(fresh, "procurement@gmail.com")["status"] == "unknown"  # used by three customers
+    assert ask(fresh, "+91-9845012345")["status"] == "unknown"  # shared phone
+    assert ask(fresh, "Zomato")["status"] == "unknown"
+    assert ask(fresh, "560190")["pin"]["suggestions"]
+    assert ask(fresh, "")["status"] == "unknown"
+    q = ask(fresh, "jetson buyers in pune")
+    assert q["read_as"] == "question" and q["matches"]
+
+
+def test_ask_respects_territory(fresh, as_user):
+    west = as_user("rep.west@sutra.local")
+    r = ask(west, "Vayu Autonomous Systems")  # Bengaluru account with a Pune branch may or may not be visible; ids must match scope
+    mine = {a["account_id"] for a in west.get("/api/accounts").json()["accounts"]}
+    assert {m["account_id"] for m in r["matches"]} <= mine
+    assert "Only your territory was searched" in r["checked"]
+
+
+# ---------------------------------------------------------------- money list, brief, plan
+def test_money_list_ranks_and_learns(fresh):
+    t = fresh.get("/api/today").json()
+    items = t["items"]
+    assert items and [i["rank"] for i in items] == list(range(1, len(items) + 1))
+    assert len({i["account_id"] for i in items}) == len(items)  # one action per customer
+    for i in items:
+        assert i["message"]["whatsapp_en"].startswith("https://wa.me/?text=")  # never a number
+        assert i["message"]["hi"] and "NVIDIA partner" not in i["message"]["en"]
+    fix = [i for i in items if i["play"] == "FIX_FIRST"]
+    assert fix and all(not i["also"] for i in fix)  # no selling into an open Critical problem
+    i = next(x for x in items if x["play"] == "REORDER_DUE")
+    r = fresh.post("/api/today/feedback", json={"account_id": i["account_id"], "play": "REORDER_DUE", "status": "won", "value": 1000}).json()
+    assert r["rate"]["rate"] > r["rate"]["start"] and r["rate"]["won"] == 1
+    after = fresh.get("/api/today").json()["items"]
+    assert not any(x["account_id"] == i["account_id"] and x["play"] == "REORDER_DUE" for x in after)
+
+
+def test_snapshot_is_complete_and_honest(fresh):
+    s = fresh.get("/api/snapshot/1").json()
+    assert s["identity"]["level"] and s["stage"]["stage"] and s["facts"] and s["say"]["text"]
+    assert all(f["level"] in ("Confirmed", "Likely", "Weak", "Unknown") for f in s["facts"])
+    assert any(p["pin"] == "560190" for p in s["pin_issues"])
+    for f in s["facts"]:
+        if f["ev"]:
+            assert fresh.get(f"/api/evidence/{f['ev']}").status_code == 200
+    assert fresh.get("/api/snapshot/99999").status_code == 404
+
+
+def test_every_account_has_a_snapshot(fresh):
+    for a in fresh.get("/api/accounts").json()["accounts"]:
+        assert fresh.get(f"/api/snapshot/{a['account_id']}").status_code == 200, a
+
+
+def test_visit_plan(fresh):
+    p = fresh.get("/api/plan", params={"pin": "560100", "km": 25, "stops": 4}).json()
+    assert len(p["stops"]) == 4 and all(s["km"] <= 25 for s in p["stops"])
+    assert [s["order"] for s in p["stops"]] == [1, 2, 3, 4]
+    bad = fresh.get("/api/plan", params={"pin": "560190"}).json()
+    assert bad["origin"] is None and bad["pin_check"]["suggestions"]
+
+
+# ---------------------------------------------------------------- quotes
+def _quote(c, disc=0.0, state="29", **kw):
+    return c.post("/api/quotes", json={"account_id": 1, "delivery_state": state, "lines": [{"sku": "JETSON-ORIN-NX-16", "qty": 3, "discount": disc}], "play": "STALE_QUOTE", **kw})
+
+
+def test_quote_tax_split(fresh):
+    inter = _quote(fresh).json()["totals"]
+    assert inter["igst"] > 0 and inter["cgst"] == inter["sgst"] == 0
+    intra = _quote(fresh, state="07").json()["totals"]
+    assert intra["igst"] == 0 and intra["cgst"] == intra["sgst"] > 0
+    for t in (inter, intra):
+        assert abs(t["taxable"] + t["tax"] - t["total"]) < 0.01
+
+
+def test_quote_guards(fresh, as_user):
+    other = fresh.get("/api/briefs/2").json()["gstin_branches"][0]["gstin"]
+    assert _quote(fresh, gstin=other).status_code == 400
+    assert _quote(fresh, gstin="29ABCDE1234F1Z5").status_code == 400
+    assert any("GSTIN" in w for w in _quote(fresh).json()["warnings"])
+    rep = as_user("rep.south@sutra.local")
+    q = _quote(rep, disc=12).json()
+    assert q["needs_approval"]
+    assert rep.post(f"/api/quotes/{q['id']}/status", json={"status": "sent"}).status_code == 400
+    assert rep.post(f"/api/quotes/{q['id']}/approve").status_code == 403
+    assert as_user("manager@sutra.local").post(f"/api/quotes/{q['id']}/approve").status_code == 200
+    assert rep.post(f"/api/quotes/{q['id']}/status", json={"status": "sent"}).status_code == 200
+    assert rep.post(f"/api/quotes/{q['id']}/status", json={"status": "won"}).json()["status"] == "won"
+    assert rep.post(f"/api/quotes/{q['id']}/status", json={"status": "lost"}).status_code == 400
+    # typing a low unit price instead of a discount does not get around approval
+    sly = rep.post("/api/quotes", json={"account_id": 1, "delivery_state": "29", "lines": [{"sku": "JETSON-ORIN-NX-16", "qty": 1, "unit_price": 1000}]}).json()
+    assert sly["needs_approval"]
+
+
+# ---------------------------------------------------------------- website visits
+def test_shared_network_proves_nothing(fresh):
+    v = fresh.get("/api/visits").json()
+    shared = [s for s in v["items"] if s.get("shared_with")]
+    assert shared and all(s["account_id"] is None for s in shared)
+    assert "ip" not in json.dumps(v["items"][0]).split('"')  # no address leaves the server
+    dom = fresh.get("/api/briefs/1").json()["account"]["domain"]
+    r = fresh.post("/api/visits", json=[{"session_id": "NEW-1", "started_at": "2026-12-05T10:00:00Z", "email": f"new.engineer@{dom}", "ip": "203.0.113.250", "items": [{"sku": "LIDAR-SS-2D3D", "views": 3, "seconds": 90}]},
+                                      {"session_id": "NEW-2", "started_at": "2026-12-05T11:00:00Z", "ip": "203.0.113.250", "items": [{"sku": "LIDAR-SS-2D3D"}]}]).json()
+    assert r == {"added": 2, "linked": 2}
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT ip_hash FROM web_sessions WHERE session_id = 'NEW-1'").fetchone()
+        assert len(row["ip_hash"]) == 64 and "203.0" not in row["ip_hash"]
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- outage
+@pytest.mark.parametrize("source", ["CRM_MASTER", "ERP_GST_INVOICE", "SUPPORT_TICKET", "WEB_RFQ", "PUBLIC_EVIDENCE"])
+def test_outage_lowers_confidence_and_writes_nothing(fresh, source):
+    v0 = fresh.get("/api/status").json()
+    r = fresh.get("/api/proof/outage", params={"source": source}).json()
+    assert r["after"]["Confirmed"] <= r["before"]["Confirmed"] and r["wrong_merges"] == 0
+    assert sum(r["before"].values()) == sum(r["after"].values()) == r["facts"]
+    assert fresh.get("/api/status").json()["version"] == v0["version"]
+
+
+def test_benchmark_endpoint(client):
+    r = client.get("/api/proof/benchmark", params={"seed": 5, "records": 300}).json()
+    assert r["records"] >= 300 and r["ours"]["match_rate"] > 0.6
+
+
+# ---------------------------------------------------------------- privacy
+def test_erase_person_everywhere_and_keep_the_company(fresh):
+    b = fresh.get("/api/briefs/1").json()
+    who, name = b["contacts"][0]["email"], b["contacts"][0]["name"]
+    fresh.post("/api/visits", json=[{"session_id": "P-1", "started_at": "2026-12-05T10:00:00Z", "email": who, "items": []}])
+    _quote(fresh, contact=name, note=f"Send to {who}")
+    found = fresh.post("/api/privacy/find", json={"identifier": who.upper()}).json()
+    assert found["total"] >= 3 and {"Source records", "Website visits", "Quotes"} <= {p["place"] for p in found["places"]}
+    r = fresh.post("/api/privacy/erase", json={"identifier": who, "reason": f"Request from {name} ({who})"}).json()
+    assert r["verified"] and r["remaining"] == 0 and r["left_in_audit"] == 0
+    after = fresh.get("/api/briefs/1").json()
+    assert after["account"]["name"] == b["account"]["name"] and after["account"]["lifetime_revenue"] == b["account"]["lifetime_revenue"]
+    assert after["account"]["domain"] == b["account"]["domain"] and after["account"]["record_ids"] == b["account"]["record_ids"]
+    assert who not in json.dumps(after) and name not in json.dumps(after["contacts"])
+    assert fresh.get("/api/resolution/metrics").json()["over_merged_clusters"] == 0
+    # nothing about them survives in any table, and the audit trail is still intact
+    conn = db.connect()
+    try:
+        for t in ("raw_records", "accounts", "quotes", "web_sessions", "pair_scores", "audit_events", "meta"):
+            assert who not in json.dumps([dict(x) for x in conn.execute(f"SELECT * FROM {t}").fetchall()], default=str).lower(), t
+    finally:
+        conn.close()
+    assert fresh.get("/api/audit/verify").json()["ok"]
+    # and they do not come back with the next import
+    fresh.post("/api/ingest", json={"records": [{"source": "WEB_RFQ", "name": b["account"]["name"], "email": who, "contact_name": name, "city": "Bengaluru", "state_code": "29", "payload": {"rfq_no": "RFQ-BACK", "status": "Open", "items": []}}]})
+    again = fresh.post("/api/privacy/find", json={"identifier": who}).json()
+    assert again["total"] == 0 and again["erased_before"]
+
+
+def test_privacy_needs_permission_and_a_real_identifier(fresh, as_user):
+    assert as_user("rep.south@sutra.local").post("/api/privacy/find", json={"identifier": "a@b.co"}).status_code == 403
+    assert fresh.post("/api/privacy/find", json={"identifier": "Priya"}).status_code == 400
+    assert fresh.post("/api/privacy/erase", json={"identifier": "manager@sutra.local", "reason": "test"}).status_code == 400
+
+
+def test_migration_up_and_down(tmp_path, monkeypatch):
+    """Revision 0002 must add its three tables without touching the search index."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+    path = tmp_path / "m.db"
+    env = {**os.environ, "KG_DB_PATH": str(path)}
+    env.pop("DATABASE_URL", None)
+
+    def alembic(*a):
+        r = subprocess.run([sys.executable, "-m", "alembic", *a], env=env, capture_output=True, text=True, cwd=str(db.ROOT if hasattr(db, "ROOT") else os.getcwd()))
+        assert r.returncode == 0, r.stderr
+
+    def tables():
+        with sqlite3.connect(path) as c:
+            return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    alembic("upgrade", "head")
+    new = {"web_sessions", "quotes", "privacy_suppressions"}
+    assert new <= tables() and "accounts_fts" in tables()
+    alembic("downgrade", "-1")
+    assert not (new & tables()) and "accounts_fts" in tables()
+    alembic("upgrade", "head")
+    assert new <= tables()

@@ -269,6 +269,54 @@ signal_feedback = Table(
     TS("created_at", False),
 )
 
+# ============================================================================ website sessions, quotes, privacy
+web_sessions = Table(
+    "web_sessions", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("session_id", String(64), nullable=False, unique=True),
+    TS("started_at", False),   # when the visit happened
+    TS("ingested_at", False),  # when SUTRA learned about it
+    Column("email", String(254), index=True),  # only when the visitor signed in or filled a form
+    Column("ip_hash", String(64), index=True),  # keyed hash; the raw address is never stored
+    Column("network", String(120)),
+    Column("device", String(16)),
+    Column("items", Text, nullable=False, server_default="[]"),  # JSON [{sku, views, seconds}]
+    Column("cart_value", Float, nullable=False, server_default="0"),
+    Column("origin", String(16), nullable=False, server_default="synthetic"),
+)
+
+quotes = Table(
+    "quotes", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("quote_no", String(32), nullable=False, unique=True),
+    Column("account_id", Integer, nullable=False, index=True),
+    # draft | sent | won | lost
+    Column("status", String(16), nullable=False),
+    Column("play", String(32)),
+    Column("bill_to", Text, nullable=False),
+    Column("lines", Text, nullable=False),
+    Column("totals", Text, nullable=False),
+    Column("note", Text),
+    Column("total", Float, nullable=False),
+    Column("max_discount", Float, nullable=False, server_default="0"),
+    Column("approved_by", Integer, ForeignKey("users.id", ondelete="SET NULL")),
+    Column("created_by", Integer, ForeignKey("users.id", ondelete="SET NULL")),
+    TS("created_at", False),
+    TS("sent_at"),
+    TS("closed_at"),
+    TS("valid_until"),
+)
+
+# A person asked for their data to be deleted. Only a keyed hash of the identifier is kept, so a later
+# import of the same e-mail or phone can be dropped without storing the identifier itself.
+privacy_suppressions = Table(
+    "privacy_suppressions", metadata,
+    Column("identifier_hash", String(64), primary_key=True),
+    Column("kind", String(16), nullable=False),  # email | phone
+    TS("created_at", False),
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="SET NULL")),
+)
+
 # ============================================================================ integrations
 connectors = Table(
     "connectors", metadata,

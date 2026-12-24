@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from . import confidence
 from .entity_resolution import normalize_name
 from .gstin_utils import decode_pan_status, state_name
+from .seed_data import REFERENCE_DATE
 
 SOURCE_TRUST = {"ERP_GST_INVOICE": 5, "CRM_MASTER": 4, "SUPPORT_TICKET": 3, "WEB_RFQ": 2, "PUBLIC_EVIDENCE": 1}
 # Field-level trust override: CRM is the system of record for HQ address & account vertical.
@@ -60,11 +62,11 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
         }
         norm = lambda x: str(x).strip().lower()  # noqa: E731
         agree = sum(1 for _, v in cands if norm(v) == norm(val))
-        disagree = [v for _, v in cands if norm(v) != norm(val)]
-        lineage[key]["conflict"] = bool(disagree)
+        lineage[key]["conflict"] = agree < len(cands)
         lineage[key]["distinct_values"] = len({norm(v) for _, v in cands})
-        # Field confidence: trust of the winning source, scaled by how many sources agree with it.
-        lineage[key]["confidence"] = round(min(1.0, 0.5 + 0.1 * trust.get(win["source"], 0)) * (agree / len(cands)) ** 0.5, 2)
+        # Agreement between independent systems raises confidence; contradiction and age lower it.
+        lineage[key].update(confidence.fact(key, val, [{"value": v, "source": e["source"], "observed": e.get("event_date")}
+                                                       for e, v in cands], REFERENCE_DATE))
 
     # display name: the non-uppercase spelling that normalizes to the golden legal name
     legal = golden.get("legal_name") or (records[0].get("name") if records else "")
@@ -99,10 +101,12 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
         lineage["pan"] = {"field": "pan", "label": "PAN (embedded in GSTIN)", "golden_value": pan,
                           "winning_source": "ERP_GST_INVOICE", "source_record_id": src["record_ids"][0],
                           "updated_at": None, "trust_rank": 5, "rule": "Derived from checksum-valid GSTIN characters 3-12",
-                          "confidence": 1.0, "conflict": False,
+                          "confidence": 0.98, "level": "Confirmed", "unknown": 0.02, "agree": ["ERP_GST_INVOICE"], "disagree": [],
+                          "single_source": True, "conflict": False,
                           "competing_values": []}
     hq_state = golden.get("state_code")
     golden["gstin_branches"] = sorted(branches.values(), key=lambda b: (b["state_code"] != hq_state, b["state_code"]))
     golden["state_name"] = state_name(hq_state) if hq_state else None
     golden["lineage"] = lineage
+    golden["unknown_fields"] = [label for key, label, _g, _t in FIELDS if key not in lineage] + ([] if pan else ["PAN / GSTIN"])
     return golden
