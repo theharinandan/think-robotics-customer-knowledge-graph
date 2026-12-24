@@ -50,7 +50,7 @@ PLACES: list[dict[str, Any]] = [
      "links": [{"label": "Government note, Dec 2025", "url": "https://pib.gov.in/PressReleasePage.aspx?PRID=2199237"},
                {"label": "Lab guidelines, May 2026", "url": "https://aimapp2.aim.gov.in/atl_application_frp/download/Guidlines%20for%20Setting%20Up%20Lab%20_AIM%208_May_2026_V3.pdf"}]},
     {"who": "Engineering colleges with an AICTE IDEA Lab", "fits": "STEAM/University Robotics Labs",
-     "why": "AICTE published the first 49 colleges with city and state in 2021, and more were added later. Robocraze already has a page for these colleges.",
+     "why": "AICTE published the first 49 colleges with city and state in 2021, and invited 150 more to apply in 2022-23. Robocraze already has a page for these colleges.",
      "links": [{"label": "First list", "url": "https://aicte.gov.in/sites/default/files/IDEALAB_RESULT.pdf"}]},
     {"who": "Government buyers on GeM", "fits": None, "why": "Open tenders are public. Search for robot, drone, 3D printer, Jetson and lab equipment.",
      "links": [{"label": "GeM tenders", "url": "https://eprocure.gov.in/cppp/gemtender"}]},
