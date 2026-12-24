@@ -39,7 +39,7 @@ export default function CommandCenter() {
   const maxVert = Math.max(...data.vertical_revenue.map((v) => v.revenue), 1)
   return (
     <div>
-      <PageHeader eyebrow="Precision Robotics Intelligence Studio" title="Command Center"
+      <PageHeader title="Overview"
         subtitle={<>One trusted customer graph for Think Robotics: <span className="num">{kpis.raw_records}</span> source records resolved into <span className="num">{kpis.accounts}</span> golden accounts with field-level provenance.</>} />
       {data.ingestion && Object.keys(data.ingestion.origins).every((o) => o === 'synthetic') && (
         <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
@@ -52,7 +52,7 @@ export default function CommandCenter() {
         <Kpi label="Lifetime Revenue" value={inr(kpis.lifetime_revenue)} hint="ERP GST invoices" icon={<IndianRupee className="h-4 w-4" />} />
         <Kpi label="Open Pipeline" value={inr(kpis.open_pipeline)} hint="Signals + open RFQs" tone="cobalt" icon={<Target className="h-4 w-4" />} />
         <Kpi label="GSTIN Branches" value={kpis.gstin_branches} hint="Mod-36 verified" tone="verified" icon={<BadgeCheck className="h-4 w-4" />} />
-        <Kpi label="Next-Need Signals" value={kpis.signals} hint="Evidence-backed" icon={<Zap className="h-4 w-4" />} />
+        <Kpi label="Next needs" value={kpis.signals} hint="Evidence-backed" icon={<Zap className="h-4 w-4" />} />
         <Kpi label="Critical Tickets" value={kpis.open_critical} hint="Gate upsells" tone={kpis.open_critical ? 'alert' : 'verified'} icon={<ShieldAlert className="h-4 w-4" />} />
       </div>
 
@@ -97,11 +97,11 @@ export default function CommandCenter() {
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-        <Card title="Priority Next-Need Signals" eyebrow="Ranked by urgency × confidence × value" action={<Link to="/signals" className="text-[12px] font-medium text-cobalt hover:underline">All signals →</Link>} bodyClass="p-0">
+        <Card title="Top next needs" eyebrow="Ranked by urgency × confidence × value" action={<Link to="/signals" className="text-[12px] font-medium text-cobalt hover:underline">All signals →</Link>} bodyClass="p-0">
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {data.priority_signals.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-64">
                   <div className="flex flex-wrap items-center gap-2"><Link to={`/briefs/${s.account_id}`} className="text-[13px] font-semibold hover:text-cobalt">{s.account_name}</Link><Badge tone="cobalt">{s.title}</Badge>{s.gate && <Badge tone="alert">{s.gate}</Badge>}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500"><span className="truncate">{s.recommended.map((r) => r.name.split(' (')[0]).join(' + ')}</span><EvList ids={s.trigger_evidence} max={3} /></div>
                 </div>
@@ -155,7 +155,7 @@ export default function CommandCenter() {
           {q.multi_state_account && <QuickCard to={`/briefs/${q.multi_state_account.account_id}`} icon={<Briefcase className="h-4 w-4" />} title={`Brief: ${q.multi_state_account.name}`} text={`${q.multi_state_account.branches} state GSTIN branches resolved under one PAN, with support friction surfaced before upsell.`} />}
           {q.top_account && <QuickCard to={`/graph?account=${q.top_account.account_id}`} icon={<Network className="h-4 w-4" />} title="Explore the Ego-Graph" text="Branches, contacts, categories, tickets, public triggers and Next-Need nodes in one interactive canvas." />}
           <QuickCard to={`/territory?q=${encodeURIComponent(q.territory_example)}`} icon={<Map className="h-4 w-4" />} title="Run a Territory Query" text={`“${q.territory_example}” becomes editable filters over full-text search.`} />
-          {can('records:import') && <QuickCard to="/ingest" icon={<FlaskConical className="h-4 w-4" />} title="Live Ingestion Sandbox" text="Push new records and watch validation, resolution, graph mutation and signal firing live." />}
+          {can('records:import') && <QuickCard to="/ingest" icon={<FlaskConical className="h-4 w-4" />} title="Live data test" text="Push new records and watch validation, resolution, graph mutation and signal firing live." />}
         </div>
       </div>
       <div className="mt-4 flex items-center gap-2 text-[12px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5 text-verified" />Auto-merged pairs: <span className="num">{trust.auto_merged_pairs}</span> · thresholds are calibrated in System Settings</div>

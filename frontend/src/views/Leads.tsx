@@ -109,7 +109,7 @@ export default function Leads() {
   const list = tab === 'prospects' ? data.prospects : data.whitespace
   return (
     <div>
-      <PageHeader eyebrow="Workflow 3" title="Lead Discovery" subtitle="Net-new prospects from public signals (funding, grants, tenders, ROS2/Isaac hiring, launches) plus expansion whitespace from corridor lookalikes. Every score breaks down into four explainable factors." />
+      <PageHeader title="New leads" subtitle="Companies found through public news such as funding, grants, tenders and hiring, plus customers who could buy what similar ones already do. Every score shows its reasons." />
       <div className="grid grid-cols-3 gap-3">
         <Kpi label="Net-New Prospects" value={data.summary.net_new} tone="cobalt" />
         <Kpi label="Expansion Whitespace" value={data.summary.whitespace} />

@@ -50,7 +50,7 @@ export default function Signals() {
   if (!data) return null
   return (
     <div>
-      <PageHeader eyebrow="Workflow 4" title="Next-Need Signals" subtitle="Rule-based inferences over purchase history, public triggers and support state, each with the evidence that fired it. They are prompts for a conversation, not guaranteed predictions. Any account with an unresolved Critical ticket is gated as “Resolve Support First”." />
+      <PageHeader title="Next needs" subtitle="Rule-based inferences over purchase history, public triggers and support state, each with the evidence that fired it. They are prompts for a conversation, not guaranteed predictions. Any account with an unresolved Critical ticket is gated as “Resolve Support First”." />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi label="Active Signals" value={data.summary.total} />
         <Kpi label="Signal Pipeline" value={inr(data.summary.pipeline_value)} tone="cobalt" />

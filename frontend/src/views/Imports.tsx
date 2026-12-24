@@ -195,7 +195,7 @@ export default function Imports() {
   const done = useMemo(() => () => { setVersion((v) => v + 1); setTab('history') }, [])
   return (
     <div>
-      <PageHeader eyebrow="Data ingestion" title="Imports" subtitle={<>Bring real exports into SUTRA. Rows are validated (GSTIN checksum, e-mail, phone, PIN, dates, amounts), duplicates are caught by source ID, and every committed record keeps its original row for lineage. A committed batch can be rolled back. <XCircle className="inline h-3 w-3" /> Macro-enabled and legacy Excel files are refused.</>} />
+      <PageHeader title="Imports" subtitle={<>Bring real exports into SUTRA. Rows are validated (GSTIN checksum, e-mail, phone, PIN, dates, amounts), duplicates are caught by source ID, and every committed record keeps its original row for lineage. A committed batch can be rolled back. <XCircle className="inline h-3 w-3" /> Macro-enabled and legacy Excel files are refused.</>} />
       <Tabs tabs={[{ id: 'new', label: 'New import' }, { id: 'history', label: 'History' }]} value={tab} onChange={setTab} />
       {tab === 'new' ? <Wizard onDone={done} /> : <History version={version} />}
       <p className="mt-4 text-[12px] text-slate-500">Records created here are labelled “Imported file” in the evidence drawer, with the original row and every normalisation step.</p>

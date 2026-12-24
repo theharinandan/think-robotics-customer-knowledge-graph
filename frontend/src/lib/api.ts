@@ -9,7 +9,7 @@ export interface GstinBranch { gstin: string; state_code: string; state_name: st
 export interface LineageField {
   field: string; label: string; golden_value: string; winning_source: string; source_record_id: string
   updated_at: string | null; trust_rank: number; rule: string
-  confidence?: number; conflict?: boolean; previous_value?: string | null; previous_source?: string | null; override_id?: number
+  confidence?: number; level?: string; agree?: string[]; disagree?: string[]; single_source?: boolean; conflict?: boolean; previous_value?: string | null; previous_source?: string | null; override_id?: number
   competing_values: { value: string; source: string; record_id: string; updated_at: string | null; trust_rank: number }[]
 }
 export interface Signal {

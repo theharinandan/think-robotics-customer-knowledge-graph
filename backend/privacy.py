@@ -178,8 +178,8 @@ def erase(conn: db.Conn, state: State, identifier: str, user: User, reason: str,
         texts = {"payload": person.scrub(json.dumps(payload, ensure_ascii=False), near)[0], "raw_values": person.scrub(r["raw_values"], near)[0], "transformations": person.scrub(r["transformations"], near)[0]}
         if any(new[k] != r[k] for k in new) or json.loads(texts["payload"] or "{}") != json.loads(r["payload"] or "{}") or texts["raw_values"] != r["raw_values"] or texts["transformations"] != r["transformations"]:
             changed += 1
-            conn.execute("UPDATE raw_records SET email = ?, phone = ?, contact_name = ?, contact_title = CASE WHEN ? IS NULL THEN NULL ELSE contact_title END, website = ?, payload = ?, raw_values = ?, transformations = ? WHERE record_id = ?",
-                         (new["email"], new["phone"], new["contact_name"], new["contact_name"], new["website"], texts["payload"], texts["raw_values"], texts["transformations"], rid))
+            conn.execute("UPDATE raw_records SET email = ?, phone = ?, contact_name = ?, contact_title = CASE WHEN ? = 0 THEN NULL ELSE contact_title END, website = ?, payload = ?, raw_values = ?, transformations = ? WHERE record_id = ?",
+                         (new["email"], new["phone"], new["contact_name"], 0 if new["contact_name"] is None else 1, new["website"], texts["payload"], texts["raw_values"], texts["transformations"], rid))
     visits = 0
     for table, key, cols, _label in PLACES:
         for r in conn.execute(f"SELECT {key}, {', '.join(cols)} FROM {table}").fetchall():  # noqa: S608

@@ -2,9 +2,9 @@
 
 **CODERED '26 (E-Cell BMSIT&M, Bengaluru) · Track 6: Think Robotics · PS-01 · Team Matrix**
 
-SUTRA turns scattered customer records (CRM, GST invoices, support tickets, web RFQs, public news) into one trusted golden record per company. It checks GSTINs, resolves duplicates with explainable and reversible decisions, keeps field-level lineage for every value, and runs four sales workflows on the resulting knowledge graph: Account Briefs, Territory Queries, Lead Discovery and Next-Need Signals.
+SUTRA turns scattered customer records (CRM, GST invoices, support tickets, web RFQs, public news) into one trusted golden record per company. It checks GSTINs, resolves duplicates with explainable and reversible decisions, keeps field-level lineage for every value, and tells a salesperson what to do next: who to call today, what to say, what to quote, and how sure it is. It works on a phone, and it says "unknown" instead of guessing.
 
-> **About the data.** Out of the box, SUTRA runs in demo mode on a **synthetic** dataset (226 records, 48 accounts, 12 prospects). None of it is real Think Robotics business data, and the UI says so on every synthetic record. To use real data, import files or configure connectors (see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)). Nothing is connected to Think Robotics' live systems.
+> **About the data.** Out of the box, SUTRA runs in demo mode on a **synthetic** dataset (233 records, 46 website visits, 48 accounts, 12 prospects). None of it is real Think Robotics business data, and the UI says so on every synthetic record. To use real data, import files or configure connectors (see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)). Nothing is connected to Think Robotics' live systems.
 
 ---
 
@@ -25,16 +25,32 @@ Deployment, backups and scaling: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Secur
 
 ---
 
-## 90-second demo (demo mode)
+## Demo in nine steps (demo mode)
 
-1. **Command Center** (`/`): 226 records resolved into 48 accounts; Over-Merged Clusters = 0; ingestion and data-quality cards.
-2. **Account Brief** (`/briefs/1`): Vayu Autonomous Systems, three state GSTIN branches under one PAN, support friction shown before any upsell. Click an **[EV-xxxx]** chip for raw vs normalised values, transformations and origin. Use **Correct a field** to override a golden value (reversible, audited).
-3. **Knowledge Graph** (`/graph?account=1`).
-4. **Territory Query** (`/territory`): *"Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L"* becomes editable filters. Also try *"dormant Jetson buyers in Bengaluru"** or *"accounts that purchased in the last 6 months"*. Export to CSV (audited).
-5. **Resolution & Audit** (`/resolution`): approve, reject, split, merge accounts, reverse any decision, review PAN conflicts.
-6. **Live Ingestion Sandbox** (`/ingest`): three presets (new-state PAN branch, freemail trap, funding + hiring signal).
+Press **Guided tour** in the top bar and the app walks through these.
 
-**Reset demo** in the top bar restores the baseline. It is disabled when demo mode is off.
+1. **Today** (`/`): the ten best actions in rupees, one per customer. Open an amount to see the sum behind it.
+2. **Ask** (`/ask`): `vaayu autonomus` finds Vayu despite the spelling. `procurement@gmail.com` is refused, because three customers share it.
+3. **Meeting brief** (`/meet/1`): one phone screen with what to say, what to avoid, what they looked at on the website, and how sure each fact is. Every claim opens its source record.
+4. **Quote** (`/quotes/new?account=1`): items filled in from open enquiries, CGST+SGST or IGST worked out. A 10% discount waits for a manager.
+5. **Territory** (`/territory`): *"Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L"* becomes editable filters.
+6. **New leads** (`/leads`): companies not yet sold to, with the reasons and the source.
+7. **Hard test** (`/proof`): type any number, get about 1,500 new messy records, and see the match rate, the wrong joins, three simpler methods on the same records, and every mistake.
+8. **Switch a system off** (`/proof?tab=off`): remove the CRM and watch facts become unknown.
+9. **Delete a person** (`/privacy`): find someone in every table, delete them, search again.
+
+Also worth showing: **Visit plan** (`/plan`), **Matching review** (`/resolution`), **Live data test** (`/ingest`) and the **Knowledge graph** (`/graph?account=1`). **Reset demo** (administrator) restores the baseline.
+
+## How well it matches
+
+The hard test makes labelled records with typos, sound-alike spellings, shared phones, wrong GSTIN digits, group companies on one e-mail domain, and unrelated firms with the same name. Three seeds that were not used while tuning, about 1,500 records each:
+
+| | SUTRA | Same e-mail or phone |
+|---|---|---|
+| True matches found | 87.8 to 90.1% | 68 to 74% |
+| Joins that were wrong | 1.4 to 3.2% | 3.5 to 16.7% |
+
+SUTRA flagged 88 to 92% of its own mistakes. On the 233 demo records it finds 97.2% of true pairs with no wrong joins. We wrote the generator, so this is a stress test, **not** a claim about real Think Robotics data.
 
 ---
 
@@ -44,10 +60,11 @@ Deployment, backups and scaling: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Secur
 |---|---|
 | **Ingestion** | CSV/XLSX import with column mapping, preview, validation, duplicate detection, error download, history and rollback. REST connector framework (auth, pagination, rate limits, retries, incremental sync, test, run history) with Generic REST, Shopify and Zoho Desk adapters. Signed, idempotent webhooks with replay. RSS/Atom news with human-in-the-loop linking. |
 | **GSTIN** | Format, state code, embedded PAN and mod-36 check digit; quarantine of invalid GSTINs; duplicate-GSTIN report; branches by state; validation history. Three tiers kept distinct: *format-valid*, *checksum-valid*, *registration-verified* (the last only with a licensed GSP; otherwise "unavailable"). |
-| **Entity resolution** | Blocking, explainable additive scores (GSTIN 0.98, PAN 0.92, domain 0.48, name ≤ 0.38, phone 0.25, city+PIN 0.08), auto-merge ≥ 0.72, review 0.55–0.72, weak-bridge pruning. Different valid PANs never merge; strong evidence with a PAN conflict goes to a conflict queue. Free-mail and reseller domains are never identity evidence. Weights and thresholds are calibrated on screen against synthetic ground truth **and** reviewer decisions. Every decision is reversible and kept in history. |
-| **Golden record** | Field-level survivorship (ERP > CRM > Support > RFQ > Public, then recency), with value, source, record id, timestamp, confidence, conflict flag and competing values. Manual corrections win, keep the previous value and can be revoked. |
+| **Entity resolution** | Blocking, explainable additive scores (GSTIN 0.98, PAN 0.92, domain 0.48, name ≤ 0.38, phone 0.36, personal e-mail 0.42, city+PIN 0.08), Indian spelling variants folded together, auto-merge ≥ 0.72, review 0.55–0.72, weak-bridge pruning. A phone, e-mail or domain used by several unrelated companies is marked shared and stops counting. When exactly one company fits by name and place it is joined as "only candidate"; if two fit, a person decides. Different valid PANs never merge; strong evidence with a PAN conflict goes to a conflict queue. Free-mail and reseller domains are never identity evidence. Weights and thresholds are calibrated on screen against synthetic ground truth **and** reviewer decisions. Every decision is reversible and kept in history. |
+| **Golden record** | Field-level survivorship (ERP > CRM > Support > RFQ > Public, then recency), with value, source, record id, timestamp, conflict flag and competing values. Confidence rises when independent sources agree and falls when they conflict or go quiet. The date something was observed is kept apart from the date it was recorded. Manual corrections win, keep the previous value and can be revoked. |
 | **Workflows** | Account Briefs (support-first gating, monthly/quarterly/yearly spend, meeting prep with citations). Territory Queries (deterministic parser: geography, PIN, product, vertical, spend, recency, active/dormant, open/no tickets, triggers). Lead Discovery (lookalike fit scores marked as inference). Next-Need Signals (rule-based, evidence-cited, accept/dismiss/won/lost tracking; never presented as a prediction). |
-| **Governance** | Five roles with server-side RBAC, territory scoping and account assignments, PII masking for analysts, hash-chained append-only audit log, retention purge and per-account erasure. |
+| **Selling** | Ranked daily list (value × chance × urgency, chance learned from Won and Lost). Follow-up drafts in English and Hindi that open in WhatsApp or mail; the app sends nothing itself. GST quotes with approval above a set discount. Visit plan by straight-line distance. Website visits are tied to a customer only by a sign-in or an unshared network. |
+| **Governance** | Five roles with server-side RBAC, territory scoping and account assignments, PII masking for analysts, hash-chained append-only audit log, retention purge, per-account erasure, and find-and-delete for one person with a second search as proof. Deleted people are dropped again if a later import contains them. |
 
 Accuracy note: precision/recall/F1 on screen are measured on the synthetic labelled dataset only. They say nothing about accuracy on real customer data. Reviewer decisions are collected as labelled data so real accuracy can be measured once there are enough.
 
@@ -77,8 +94,11 @@ Sources ──► Import / Connector / Webhook / News ──► raw_records (ori
 | `backend/gstin_utils.py`, `gst_verify.py` | Offline GSTIN checks and optional GSP lookup |
 | `backend/entity_resolution.py`, `survivorship.py`, `pipeline.py` | Matching, golden records, orchestration |
 | `backend/graph_engine.py`, `workflows.py` | Knowledge graph and the four workflows |
+| `backend/confidence.py`, `pins.py`, `lookup.py` | How sure we are of a fact, PIN repair, ask-anything |
+| `backend/opportunities.py`, `buying_stage.py`, `quotes.py`, `visit_plan.py`, `web_sessions.py` | Today list, buying stage, quotes, visit plan, website visits |
+| `backend/benchmark.py`, `outage.py`, `privacy.py`, `hashing.py` | Hard test, switching a system off, deleting a person, keyed hashes |
 | `backend/retention.py` | Purge and erasure |
-| `frontend/src` | SPA: 8 workflow screens plus sign-in, Imports, Integrations, Audit Log, Users & Territories, System Settings |
+| `frontend/src` | The web app: Today, Ask, Meeting brief, Quotes, Visit plan, Proof, Delete a person, and the exploring and set-up screens |
 
 API documentation is served at `/api/docs` (OpenAPI).
 
@@ -86,12 +106,14 @@ API documentation is served at `/api/docs` (OpenAPI).
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest backend/tests -q          # 90 tests: original 50 + 40 platform tests
+python -m pytest backend/tests -q          # 118 tests, on SQLite
 TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost/sutra_test python -m pytest backend/tests -q
 ```
 
 Rebuild the UI: `cd frontend && npm install && npm run build` (the built `frontend/dist` is committed so only Python is needed to run).
 
 Optional LLM polish for briefs: set `OPENAI_API_KEY` or `GEMINI_API_KEY`. Without a key everything runs offline.
+
+PIN code data: `india-post-pincode` 1.0.0 (MIT, Copyright (c) 2026 Storyowl), see [backend/data/README.md](backend/data/README.md).
 
 *CODERED '26 · Team Matrix*

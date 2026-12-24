@@ -70,7 +70,7 @@ export default function Territory() {
 
   return (
     <div>
-      <PageHeader eyebrow="Workflow 2" title="Territory Queries" subtitle="Ask in plain English. The transparent parser turns it into editable filter pills; free-text runs through a sanitized SQLite FTS5 index, so ESP32-S3, 6-DOF or stray quotes can't break the query." />
+      <PageHeader title="Territory" subtitle="Ask in plain English, for example by PIN, city, industry or product. Your question becomes filters you can edit." />
       <Card bodyClass="p-4">
         <form onSubmit={(e) => { e.preventDefault(); void run(query, null) }} className="flex gap-2">
           <div className="flex flex-1 items-center gap-2 rounded-lg border border-hairline bg-white px-3 focus-within:border-cobalt focus-within:ring-2 focus-within:ring-cobalt/15 dark:border-slate-700 dark:bg-slate-900">

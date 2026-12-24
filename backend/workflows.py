@@ -68,7 +68,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         out.append({
             "rule": "PROTOTYPE_TO_PRODUCTION", "title": "Prototyping-to-Production Upgrade",
             "rationale": f"Bought {skus[NANO]['qty']}× Jetson Orin Nano Super dev kits and just announced "
-                         f"{' + '.join(sorted({p['kind'] for p in trig}))} — typical move from prototype fleet to production modules.",
+                         f"{' + '.join(sorted({p['kind'] for p in trig}))}. That is a typical moment to move from prototypes to production modules.",
             "trigger_evidence": skus[NANO]["evidence"][:3] + [p["ev"] for p in trig],
             "recommended": [sku_card(NX), sku_card(AGX), sku_card("SVC-PCB-STACK")],
             "est_value": round(value, 2), "urgency": _urgency(age), "confidence": round(conf, 2),
@@ -81,7 +81,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         age = days_ago(acc["last_order_date"])
         out.append({
             "rule": "PERCEPTION_STACK", "title": "Perception Stack Completion",
-            "rationale": f"Owns {', '.join(CATALOG[s]['name'].split(' (')[0] for s in has_compute)} but no stereo vision or LiDAR on record — "
+            "rationale": f"Owns {', '.join(CATALOG[s]['name'].split(' (')[0] for s in has_compute)} but no stereo vision or LiDAR on record: "
                          "robots without ranging cannot navigate or pick reliably.",
             "trigger_evidence": [e for s in has_compute for e in skus[s]["evidence"][:2]],
             "recommended": [sku_card("ARDUCAM-STEREO-IND"), sku_card("LIDAR-SS-2D3D")],
@@ -95,7 +95,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         value = list_price("SVC-BULK-SOURCING") + 2 * list_price("SVC-3DP-BATCH")
         out.append({
             "rule": "DRONE_FLEET_SCALING", "title": "Drone Fleet Scaling",
-            "rationale": f"{len(drone_invoices)} repeat orders of brushless motor packs / survey drone kits — fleet is scaling past hobby-volume buying.",
+            "rationale": f"{len(drone_invoices)} repeat orders of brushless motor packs / survey drone kits. The fleet is scaling past hobby-volume buying.",
             "trigger_evidence": [i["ev"] for i in drone_invoices],
             "recommended": [sku_card("SVC-BULK-SOURCING"), sku_card("SVC-3DP-BATCH")],
             "est_value": round(value, 2), "urgency": "Immediate 0-30d" if age <= 45 else "Near-Term 30-60d",
@@ -109,7 +109,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         value = 2 * list_price("SVC-BUILDBOX") + 6 * list_price("YIHUA-938D")
         out.append({
             "rule": "LAB_TURNKEY_EXPANSION", "title": "Lab & Turnkey Expansion",
-            "rationale": f"{g['kind']} announced {days_ago(g['date'])} days ago — new lab seats need turnkey kits and soldering benches.",
+            "rationale": f"{g['kind']} announced {days_ago(g['date'])} days ago. New lab seats need turnkey kits and soldering benches.",
             "trigger_evidence": [g["ev"]] + [s["evidence"][0] for s in acc["skus"][:1]],
             "recommended": [sku_card("SVC-BUILDBOX"), sku_card("YIHUA-938D")],
             "est_value": round(value, 2), "urgency": _urgency(days_ago(g["date"])),
@@ -195,20 +195,20 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
 
     hook_parts, hook_ev = [], []
     if pub:
-        hook_parts.append(f"Congratulate {acc['name']} on \"{pub['title']}\" ({days_ago(pub['date'])} days ago)")
+        hook_parts.append(f"Congratulate them on \"{pub['title']}\" ({days_ago(pub['date'])} days ago).")
         hook_ev.append(pub["ev"])
     if last_inv:
         names = ", ".join(l["name"].split(" (")[0] for l in last_inv["lines"][:2])
-        hook_parts.append(f"anchor on their latest order ({names}, {inr(last_inv['amount'])} on {last_inv['date']})")
+        hook_parts.append(f"Ask how the last order is working out: {names} ({inr(last_inv['amount'])}, {last_inv['date']}).")
         hook_ev.append(last_inv["ev"])
     if not hook_parts:
-        hook_parts.append(f"Introduce Think Robotics' {acc['vertical']} stack to {acc['name']}")
-    opening = {"text": "; ".join(hook_parts) + ".", "evidence": hook_ev}
+        hook_parts.append(f"Introduce what Think Robotics supplies for {acc['vertical']} teams.")
+    opening = {"text": " ".join(hook_parts), "evidence": hook_ev}
 
     questions = []
     if any(s["sku"] in JETSONS for s in acc["skus"]):
         ev = [e for s in acc["skus"] if s["sku"] in JETSONS for e in s["evidence"][:1]]
-        questions.append({"text": "Which JetPack / Isaac ROS version is your fleet standardised on, and are you planning a move to Orin NX/AGX production modules?", "evidence": ev})
+        questions.append({"text": "Which JetPack / Isaac ROS version is your fleet standardised on, and are you planning a move to Orin NX or AGX production modules?", "evidence": ev})
     if any(s["sku"] == "COBOT-6DOF-KIT" for s in acc["skus"]):
         questions.append({"text": "What payload and cycle-time targets do the cobot cells need to hit next quarter?", "evidence": [s["evidence"][0] for s in acc["skus"] if s["sku"] == "COBOT-6DOF-KIT"]})
     if any(s["sku"] in DRONE_SKUS for s in acc["skus"]):
@@ -217,7 +217,9 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
         questions.append({"text": f"Does procurement for the {', '.join(b['state_name'] for b in acc['gstin_branches'][1:])} branch(es) run centrally from {acc['gstin_branches'][0]['state_name']}?",
                           "evidence": [f"EV-{state.records[b['record_ids'][0]]['seq']:04d}" for b in acc["gstin_branches"]]})
     if open_rfqs:
-        questions.append({"text": f"RFQ {open_rfqs[0]['rfq_no']} is still {open_rfqs[0]['status'].lower()} — what blocked the BOM decision?", "evidence": [open_rfqs[0]["ev"]]})
+        questions.append({"text": f"RFQ {open_rfqs[0]['rfq_no']} is still {open_rfqs[0]['status'].lower()}. What is holding the decision?", "evidence": [open_rfqs[0]["ev"]]})
+    for q in questions:
+        q["evidence"] = list(dict.fromkeys(q["evidence"]))
     if not questions:
         questions.append({"text": f"What does the 2027 roadmap for your {acc['vertical']} programme look like?", "evidence": [acc["lineage"].get("vertical", {}).get("source_record_id", acc["record_ids"][0])]})
 
@@ -226,17 +228,17 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
         risks.append({"text": f"Unresolved {t['severity']} ticket {t['ticket_no']}: {t['subject']}. Get a resolution ETA from support before any upsell.", "evidence": [t["ev"]]})
     for i in acc["invoices"]:
         if i["payment_status"] == "Overdue":
-            risks.append({"text": f"Invoice {i['invoice_no']} ({inr(i['amount'])}) is overdue — align with finance before quoting new credit terms.", "evidence": [i["ev"]]})
+            risks.append({"text": f"Invoice {i['invoice_no']} ({inr(i['amount'])}) is overdue. Align with finance before quoting new credit terms.", "evidence": [i["ev"]]})
     if days_ago(acc["last_order_date"]) > 180 and acc["invoices"]:
-        risks.append({"text": f"No order since {acc['last_order_date']} — re-qualify budget owner.", "evidence": [acc["invoices"][-1]["ev"]]})
+        risks.append({"text": f"No order since {acc['last_order_date']}. Check who owns the budget now.", "evidence": [acc["invoices"][-1]["ev"]]})
     if not risks:
         risks.append({"text": "No open friction: no High/Critical tickets and no overdue invoices.", "evidence": [t["ev"] for t in acc["tickets"][:1]]})
 
     cross = [{"text": f"{s['title']}: {', '.join(r['name'] for r in s['recommended'])} (~{inr(s['est_value'])}, {s['urgency']})"
-                      + (" — HOLD: resolve support first" if s["gate"] else ""),
+                      + (". Hold this until support is resolved" if s["gate"] else ""),
               "evidence": s["trigger_evidence"][:4]} for s in signals]
     if not cross and acc["kind"] == "account":
-        cross.append({"text": "No rule-based expansion signal yet — nurture with quarterly roadmap check-in.", "evidence": []})
+        cross.append({"text": "No clear next product yet. Check in each quarter about their plans.", "evidence": []})
 
     prep = {"opening_hook": opening, "discovery_questions": questions, "risk_mitigation": risks, "cross_sell": cross}
     md = brief_markdown(acc, prep, signals)
@@ -588,7 +590,7 @@ def discover_leads(state: State) -> dict[str, Any]:
             reasoning.append(f"Closest graph lookalike: {look[0]['name']} ({look[0]['vertical']}, {inr(look[0]['lifetime_revenue'])} lifetime, "
                              f"top category {look[0]['categories'][0]['category'] if look[0]['categories'] else 'n/a'}).")
         if kw:
-            reasoning.append("Public text mentions " + ", ".join(kw[:5]) + " — direct overlap with the Think Robotics catalog.")
+            reasoning.append("Public text mentions " + ", ".join(kw[:5]) + ", which Think Robotics sells.")
         score = round(fit + trig + hub + budget)
         leads.append({
             "lead_id": f"LEAD-P-{p['account_id']}", "type": "Net-New Prospect", "account_id": p["account_id"],
@@ -687,11 +689,11 @@ def outreach_brief(state: State, lead_id: str) -> dict[str, Any] | None:
         return None
     trig = lead["triggers"][0] if lead["triggers"] else None
     bundle = ", ".join(b["name"] for b in lead["recommended_bundle"])
-    subject = (f"{lead['name']}: congrats on the {trig['kind'].lower()} — scaling your {lead['vertical']} stack"
+    subject = (f"{lead['name']}: congrats on the {trig['kind'].lower()}, and scaling your {lead['vertical']} stack"
                if trig else f"{lead['name']}: {lead.get('category', lead['vertical'])} for your {lead['region']} programme")
     lines = [f"**Subject:** {subject}", "", f"Hi {lead['name'].split(' ')[0]} team,", ""]
     if trig:
-        lines.append(f"Saw \"{trig['title']}\" ({trig['date']}) [{trig['ev']}] — congratulations.")
+        lines.append(f"Saw \"{trig['title']}\" ({trig['date']}) [{trig['ev']}]. Congratulations.")
     for r in lead["reasoning"][:2]:
         lines.append(r)
     lines += ["", f"Teams like yours typically pair this stage with **{bundle}**. Think Robotics can supply the hardware along with PCB, "

@@ -20,7 +20,7 @@ interface EvalSide {
 
 const LABELS: Record<string, string> = {
   w_gstin: 'Exact valid GSTIN', w_pan: 'Shared PAN (different GSTIN)', w_domain: 'Corporate e-mail domain', w_name: 'Name similarity (max)',
-  w_phone: 'Phone', w_geo: 'City + PIN', auto_merge: 'Auto-merge at or above', review_min: 'Send to review at or above',
+  w_email: 'Same personal e-mail', w_shared_domain: 'Domain shared by several companies', w_other_business: 'Penalty: different business word', w_phone: 'Phone', w_geo: 'City + PIN', auto_merge: 'Auto-merge at or above', review_min: 'Send to review at or above',
   bridge_prune_below: 'Prune weak bridges below', name_min_similarity: 'Minimum name similarity',
 }
 
@@ -65,7 +65,7 @@ export default function SystemSettings() {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Administration" title="System Settings" subtitle={data.note} />
+      <PageHeader title="System settings" subtitle={data.note} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Runtime">
           <Row k="Environment" v={<Badge tone={data.environment === 'production' ? 'verified' : 'review'}>{data.environment}</Badge>} />

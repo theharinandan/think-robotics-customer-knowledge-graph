@@ -51,7 +51,7 @@ export default function Users() {
   const roles = data?.roles ?? {}
   return (
     <div>
-      <PageHeader eyebrow="Administration" title="Users & Territories" subtitle="Roles decide what a person can do; territories and account assignments decide which accounts a Sales Representative can see." action={<button className="btn-primary" onClick={() => openEdit('new')}><Plus className="h-3.5 w-3.5" />Add user</button>} />
+      <PageHeader title="Users and territories" subtitle="Roles decide what a person can do; territories and account assignments decide which accounts a Sales Representative can see." action={<button className="btn-primary" onClick={() => openEdit('new')}><Plus className="h-3.5 w-3.5" />Add user</button>} />
       <Card>
         <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className="table-head">User</th><th className="table-head">Role</th><th className="table-head">Territories</th><th className="table-head">Assigned</th><th className="table-head">Last sign-in</th><th className="table-head">Status</th><th className="table-head" /></tr></thead>
           <tbody>{data!.users.map((u) => (

@@ -33,9 +33,10 @@ export function CommandPalette() {
     const nav = [...NAV, ...ADMIN_NAV].filter((n) => (!n.perm || can(n.perm)) && (!q || n.label.toLowerCase().includes(q.toLowerCase())))
       .map((n) => ({ key: `nav-${n.to}`, label: n.label, sub: 'Go to view', icon: 'nav' as const, run: () => { navigate(n.to); close() } }))
     const acc = hits.map((h) => h.type === 'account'
-      ? { key: `a-${h.id}`, label: h.label, sub: h.sub, icon: 'account' as const, badge: h.kind, run: () => { navigate(h.kind === 'prospect' ? '/leads' : `/briefs/${h.id}`); close() } }
+      ? { key: `a-${h.id}`, label: h.label, sub: h.sub, icon: 'account' as const, badge: h.kind, run: () => { navigate(h.kind === 'prospect' ? '/leads' : `/meet/${h.id}`); close() } }
       : { key: `e-${h.id}`, label: h.label, sub: 'Open provenance', icon: 'evidence' as const, run: () => { openEvidence(String(h.id)); close() } })
-    return [...acc, ...nav]
+    const ask = q.trim() ? [{ key: 'ask', label: `Ask: ${q.trim()}`, sub: 'Handles misspellings, phone numbers, PINs and questions', icon: 'nav' as const, run: () => { navigate(`/ask?q=${encodeURIComponent(q.trim())}`); close() } }] : []
+    return [...acc, ...ask, ...nav]
   }, [hits, q, navigate, setPaletteOpen, openEvidence, can])
 
   if (!paletteOpen) return null
@@ -72,7 +73,7 @@ export function CommandPalette() {
             </li>
           ))}
         </ul>
-        <div className="border-t border-hairline px-4 py-2 text-[11px] text-slate-400 dark:border-slate-800">Live SQLite FTS5 search · ↑↓ to move · ↵ to open · Alt+1…8 jumps between views</div>
+        <div className="border-t border-hairline px-4 py-2 text-[11px] text-slate-400 dark:border-slate-800">↑↓ to move, ↵ to open. Alt+1 to 9 jumps between screens.</div>
       </div>
     </div>
   )

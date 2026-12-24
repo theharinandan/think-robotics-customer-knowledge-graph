@@ -21,6 +21,7 @@ Schema migrations (Alembic) run automatically at startup. To run them by hand: `
 
 - `SUTRA_ENV=production`, `SUTRA_COOKIE_SECURE=true`, PostgreSQL `DATABASE_URL`. The app refuses to start otherwise.
 - `SUTRA_DEMO_MODE=false`: no synthetic data, no demo users, demo reset disabled.
+- `SUTRA_HASH_KEY`: a long random value, the same on every instance, kept with your other secrets.
 - Terminate TLS in a reverse proxy (nginx, Caddy, a cloud load balancer) and forward to port 8000. Set `SUTRA_PUBLIC_URL` to the public https URL.
 - Back up daily: `COMPOSE=1 scripts/backup.sh`, then copy `backups/` somewhere encrypted and off the host. Test `scripts/restore.sh` regularly.
 - Review users and roles on the Users screen; remove anyone who has left.

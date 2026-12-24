@@ -167,13 +167,13 @@ function LineageInspector() {
         <div className="grid gap-4 lg:grid-cols-2">
           <div>
             <div className="mb-2 flex flex-wrap gap-1.5">{c.data.gstin_branches.map((b) => <GstinPill key={b.gstin} gstin={b.gstin} state={b.state_code} />)}</div>
-            <table className="w-full"><thead><tr><th className="table-head">Field</th><th className="table-head">Golden value</th><th className="table-head">Winner</th></tr></thead>
+            <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className="table-head">Field</th><th className="table-head">Golden value</th><th className="table-head">Winner</th></tr></thead>
               <tbody>{Object.values(c.data.lineage).map((l) => (
                 <tr key={l.field} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40" onClick={() => openDrawer({ kind: 'lineage', accountId: id, field: l.field })}>
                   <td className="table-cell text-slate-500">{l.label}</td><td className="table-cell max-w-[180px] truncate font-medium">{l.golden_value}</td>
                   <td className="table-cell"><div className="flex items-center gap-1"><SourceTag source={l.winning_source} />{l.competing_values.length > 0 && <Badge tone="review">{l.competing_values.length} alt</Badge>}</div></td>
                 </tr>
-              ))}</tbody></table>
+              ))}</tbody></table></div>
           </div>
           <div>
             <div className="eyebrow mb-2">Cluster members ({c.data.members.length}) · {c.data.edges.length} scored edges</div>
@@ -198,7 +198,7 @@ export default function Resolution() {
   const d = m.data
   return (
     <div>
-      <PageHeader eyebrow="Governance" title="Resolution & Audit" subtitle="Deterministic blocking → explainable pairwise scoring → hard PAN guardrail → transitive closure with weak-bridge pruning → source-trust survivorship. Every merge, rejection and split is recorded and reversible." />
+      <PageHeader title="Matching review" subtitle="How records were joined into customers, and the pairs a person should decide. Every join, refusal and split is recorded and can be undone." />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         <Kpi label="Precision" value={pct(d.pairwise_precision)} tone="verified" />
         <Kpi label="Recall" value={pct(d.pairwise_recall)} tone="verified" />
@@ -212,7 +212,7 @@ export default function Resolution() {
       {d.evaluation_note && <div className="mt-3 flex items-start gap-2 rounded-lg border border-hairline bg-slate-50 px-3 py-2 text-[12px] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />{d.evaluation_note}</div>}
       <div className="mt-4 grid gap-4 xl:grid-cols-[1.25fr_1fr]">
         <Card title="Ground-Truth Stress Cases" eyebrow={`${d.labeled_records} labelled records · ${d.true_pairs} true pairs`}>
-          <table className="w-full"><thead><tr><th className="table-head">Case</th><th className="table-head text-right">Pairs</th><th className="table-head">Satisfied</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className="table-head">Case</th><th className="table-head text-right">Pairs</th><th className="table-head">Satisfied</th></tr></thead>
             <tbody>{Object.entries(d.negative_trap_checks.by_case).map(([k, v]) => {
               const ratio = v.pairs ? v.satisfied / v.pairs : 1
               const neg = k.endsWith('NEGATIVE')
@@ -221,7 +221,7 @@ export default function Resolution() {
                   <td className="table-cell num text-right">{v.pairs}</td>
                   <td className="table-cell"><div className="flex items-center gap-2"><ScoreBar value={ratio * 100} tone={ratio === 1 ? 'verified' : 'review'} className="w-24" /><span className="num text-[12px]">{v.satisfied}/{v.pairs}</span></div></td></tr>
               )
-            })}</tbody></table>
+            })}</tbody></table></div>
           <div className={cx('mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-[12.5px]', d.negative_trap_checks.violations === 0 ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-red-50 text-red-700')}>
             <ShieldCheck className="h-4 w-4" />{d.negative_trap_checks.violations} of {d.negative_trap_checks.checked} must-not-merge pairs violated.
           </div>
@@ -238,7 +238,7 @@ export default function Resolution() {
             <div><dt className="text-slate-500">Manual decisions</dt><dd className="num text-[18px] font-semibold">{d.manual_approved_pairs + d.manual_rejected_pairs}</dd></div>
           </dl>
           <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11.5px] leading-relaxed text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
-            {(() => { const c = d.er_config ?? { w_gstin: 0.98, w_pan: 0.92, w_domain: 0.48, w_name: 0.38, w_phone: 0.25, w_geo: 0.08 }; return <>Weights: exact valid GSTIN +{c.w_gstin.toFixed(2)} · same PAN across states +{c.w_pan.toFixed(2)} · corporate domain +{c.w_domain.toFixed(2)} · name similarity ≤ +{c.w_name.toFixed(2)} · direct phone +{c.w_phone.toFixed(2)} · city+PIN +{c.w_geo.toFixed(2)} (corroborating only). Auto-merge ≥ {d.thresholds.auto_merge.toFixed(2)}, review ≥ {d.thresholds.review_min.toFixed(2)}.</> })()} Two valid GSTINs with different PANs → score 0 (<span className="font-mono">CONFLICTING_VALID_PAN</span>). Freemail and reseller domains and shared phones are ignored.
+            {(() => { const c = d.er_config ?? { w_gstin: 0.98, w_pan: 0.92, w_domain: 0.48, w_name: 0.38, w_phone: 0.36, w_geo: 0.08 }; return <>Weights: exact valid GSTIN +{c.w_gstin.toFixed(2)} · same PAN across states +{c.w_pan.toFixed(2)} · corporate domain +{c.w_domain.toFixed(2)} · name similarity ≤ +{c.w_name.toFixed(2)} · direct phone +{c.w_phone.toFixed(2)} · city+PIN +{c.w_geo.toFixed(2)} (corroborating only). Auto-merge ≥ {d.thresholds.auto_merge.toFixed(2)}, review ≥ {d.thresholds.review_min.toFixed(2)}.</> })()} Two valid GSTINs with different PANs → score 0 (<span className="font-mono">CONFLICTING_VALID_PAN</span>). A personal e-mail counts only while one company uses it. Phones, e-mails and domains used by several companies are ignored or count very little.
           </div>
         </Card>
       </div>
@@ -246,14 +246,14 @@ export default function Resolution() {
         <ReviewQueue />
         <Card title="Invalid GSTIN Quarantine" eyebrow="Offline mod-36 validator" bodyClass="p-0">
           {!inv.data ? <div className="p-4"><Loading /></div> : (
-            <table className="w-full"><thead><tr><th className="table-head">Record</th><th className="table-head">GSTIN (raw)</th><th className="table-head">Diagnostics</th></tr></thead>
+            <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className="table-head">Record</th><th className="table-head">GSTIN (raw)</th><th className="table-head">Diagnostics</th></tr></thead>
               <tbody>{inv.data.items.map((i) => (
                 <tr key={i.record_id}>
                   <td className="table-cell"><div className="flex items-center gap-1.5"><EvChip id={i.record_id} /><SourceTag source={i.source} /></div><div className="mt-1 text-[11.5px] text-slate-500">{i.name}{i.account_id && <> → <Link to={`/briefs/${i.account_id}`} className="text-cobalt hover:underline">{i.account_name}</Link></>}</div></td>
                   <td className="table-cell num text-[12px] text-alert line-through decoration-red-300">{i.gstin}</td>
                   <td className="table-cell">{i.errors.map((e) => <div key={e} className="num text-[11.5px] text-red-700 dark:text-red-300">{e}</div>)}</td>
                 </tr>
-              ))}</tbody></table>
+              ))}</tbody></table></div>
           )}
           <div className="border-t border-hairline px-4 py-2.5 text-[11.5px] text-slate-500 dark:border-slate-800">Quarantined GSTINs never feed GSTIN/PAN matching; the records still resolve through domain, name and phone evidence.</div>
         </Card>

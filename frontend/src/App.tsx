@@ -6,6 +6,11 @@ import { Shell } from './components/Shell'
 import { CommandPalette } from './components/CommandPalette'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
 import CommandCenter from './views/CommandCenter'
+import Today from './views/Today'
+import Ask from './views/Ask'
+import Meet from './views/Meet'
+import Plan from './views/Plan'
+import { QuoteList, QuoteNew, QuoteView } from './views/Quotes'
 import AccountBriefs from './views/AccountBriefs'
 import Territory from './views/Territory'
 import Leads from './views/Leads'
@@ -22,21 +27,31 @@ const Imports = lazy(() => import('./views/Imports'))
 const Integrations = lazy(() => import('./views/Integrations'))
 const AuditLog = lazy(() => import('./views/AuditLog'))
 const Users = lazy(() => import('./views/Users'))
+const Proof = lazy(() => import('./views/Proof'))
+const Privacy = lazy(() => import('./views/Privacy'))
 const SystemSettings = lazy(() => import('./views/SystemSettings'))
 
 function Forbidden() {
-  return <Empty>Your role does not include this screen. <Link to="/" className="text-cobalt underline">Back to Command Center</Link></Empty>
+  return <Empty>Your role does not include this screen. <Link to="/" className="text-cobalt underline">Back to Today</Link></Empty>
 }
 
 function Routes() {
-  const { path } = useRouter()
+  const { path, search } = useRouter()
   const { can } = useAuth()
   const gate = (perm: string, el: React.ReactNode) => (can(perm) ? el : <Forbidden />)
-  if (path === '/' || path === '/index.html') return <CommandCenter />
+  const idIn = (n: number) => { const id = Number(path.split('/')[n]); return Number.isFinite(id) && id > 0 ? id : null }
+  if (path === '/' || path === '/index.html') return <Today />
+  if (path.startsWith('/ask')) return <Ask />
+  if (path.startsWith('/meet')) return idIn(2) ? <Meet key={path} id={idIn(2)!} /> : <Ask />
+  if (path.startsWith('/plan')) return <Plan />
+  if (path.startsWith('/quotes/new')) return <QuoteNew key={search.get('account') ?? ''} />
+  if (path.startsWith('/quotes')) return idIn(2) ? <QuoteView id={idIn(2)!} /> : <QuoteList />
+  if (path.startsWith('/command')) return <CommandCenter />
+  if (path.startsWith('/proof')) return <Proof />
+  if (path.startsWith('/privacy')) return gate('privacy:manage', <Privacy />)
   if (path.startsWith('/graph')) return <KnowledgeGraph />
   if (path.startsWith('/briefs')) {
-    const id = Number(path.split('/')[2])
-    return <AccountBriefs accountId={Number.isFinite(id) && id > 0 ? id : null} />
+    return <AccountBriefs accountId={idIn(2)} />
   }
   if (path.startsWith('/territory')) return <Territory />
   if (path.startsWith('/leads')) return <Leads />
@@ -49,7 +64,7 @@ function Routes() {
   if (path.startsWith('/users')) return gate('users:manage', <Users />)
   if (path.startsWith('/settings')) return gate('system:admin', <SystemSettings />)
   if (path.startsWith('/account/password')) return <ChangePassword />
-  return <Empty>Page not found. <Link to="/" className="text-cobalt underline">Back to Command Center</Link></Empty>
+  return <Empty>Page not found. <Link to="/" className="text-cobalt underline">Back to Today</Link></Empty>
 }
 
 function Gate() {

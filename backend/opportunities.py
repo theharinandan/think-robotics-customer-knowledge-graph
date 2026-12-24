@@ -94,17 +94,34 @@ def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[d
     crit = [t for t in acc["tickets"] if t["severity"] == "Critical" and t["status"] != "Resolved"]
     if crit:
         t = crit[-1]
-        year = sum(i["amount"] for i in acc["invoices"] if days_ago(i["date"]) <= 365)
+        span = max(1.0, (days_ago(acc["invoices"][0]["date"]) - days_ago(acc["invoices"][-1]["date"])) / 365) if n else 1.0
+        year = max(sum(i["amount"] for i in acc["invoices"] if days_ago(i["date"]) <= 365), acc["lifetime_revenue"] / span)
         add("FIX_FIRST", year or avg, 1.5, t["subject"], [f"Critical ticket {t['ticket_no']} open for {days_ago(t['date'])} days", f"{inr(year or avg)} of yearly business is at risk"], [t["ev"]])
         return out
-    waiting = [r for r in acc["rfqs"] if r["status"] in ("Open", "Quoted", "Abandoned BOM") and days_ago(r["date"]) <= 120]
+    waiting = [r for r in acc["rfqs"] if r["status"] in ("Open", "Quoted", "Abandoned BOM") and days_ago(r["date"]) <= 120
+               and not buying_stage.answered(r, quotes)]
     mine = [q for q in quotes if q["status"] in ("draft", "sent")]
-    if waiting and not mine:
+    unanswered = sorted((r for r in waiting if r["status"] == "Open"), key=lambda r: r["date"])
+    if unanswered and not mine:
+        # several open enquiries become one quote
+        need: dict[str, int] = defaultdict(int)
+        for r in unanswered:
+            for i in r["items"]:
+                if i["sku"] in CATALOG:
+                    need[i["sku"]] += int(i["qty"])
+        lines = [_line(k, v) for k, v in need.items()]
+        d, newest = days_ago(unanswered[0]["date"]), days_ago(unanswered[-1]["date"])
+        nos = ", ".join(r["rfq_no"] for r in unanswered)
+        add("STALE_QUOTE", _worth(lines) or sum(r["est_value"] for r in unanswered), 1.5 if newest <= 14 else 1.2 if newest <= 45 else 0.8,
+            ", ".join(_short(l["name"]) for l in lines[:2]) + (f" and {len(lines) - 2} more" if len(lines) > 2 else "") or "Enquiry",
+            [f"{nos} {'has' if len(unanswered) == 1 else 'have'} no quote yet. {'It has' if len(unanswered) == 1 else 'The oldest has'} waited {d} day{'s' if d != 1 else ''}"], [r["ev"] for r in unanswered], lines)
+        out[-1]["answer_first"] = newest <= 30
+    elif waiting and not mine:
         r = max(waiting, key=lambda x: x["date"])
         d = days_ago(r["date"])
         lines = [_line(i["sku"], i["qty"]) for i in r["items"] if i["sku"] in CATALOG]
-        verb = {"Open": "has had no quote", "Quoted": "was quoted, no answer yet", "Abandoned BOM": "was left unfinished"}[r["status"]]
-        add("STALE_QUOTE", _worth(lines) or r["est_value"], 1.4 if d <= 14 else 1.2 if d <= 45 else 0.8, f"{', '.join(_short(l['name']) for l in lines[:2]) or 'Enquiry'}",
+        verb = {"Quoted": "was quoted, no answer yet", "Abandoned BOM": "was left unfinished"}[r["status"]]
+        add("STALE_QUOTE", _worth(lines) or r["est_value"], 1.4 if d <= 14 else 1.2 if d <= 45 else 0.8, ", ".join(_short(l["name"]) for l in lines[:2]) or "Enquiry",
             [f"{r['rfq_no']} {verb} for {d} day{'s' if d != 1 else ''}"], [r["ev"]], lines)
     for q in mine:
         d = days_ago((q["sent_at"] or q["created_at"])[:10])
@@ -196,7 +213,7 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
             c["rate"] = r
             c["expected"] = round(c["value"] * r * c["sure"], 2)
             c["score"] = c["expected"] * c["urgency"]
-        cs = sorted((c for c in cs if (aid, c["play"]) not in hidden), key=lambda c: -c["score"])
+        cs = sorted((c for c in cs if (aid, c["play"]) not in hidden), key=lambda c: (not c.pop("answer_first", False), -c["score"]))  # someone waiting for a price comes before any new pitch
         if not cs:
             continue
         best = cs[0]

@@ -20,7 +20,7 @@ function Picker() {
   if (error) return <ErrorBox error={error} />
   return (
     <div>
-      <PageHeader eyebrow="Workflow 1" title="Account Briefs" subtitle="Pick a golden account for an evidence-cited meeting brief: trust strip, spend timeline, support friction, stakeholders and deterministic meeting prep." />
+      <PageHeader title="Accounts" subtitle="Pick a customer to see everything known about them, with the source of each fact." />
       <Card bodyClass="p-0">
         <div className="flex items-center gap-2 border-b border-hairline px-4 py-2.5 dark:border-slate-800"><Search className="h-4 w-4 text-slate-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, vertical, hub…" className="h-8 flex-1 bg-transparent text-[13px] outline-none" /><span className="num text-[12px] text-slate-400">{rows.length}</span></div>
         {!data ? <div className="px-4"><Loading /></div> : (
@@ -151,7 +151,7 @@ function Detail({ id }: { id: number }) {
   )
   return (
     <div>
-      <div className="no-print mb-3 flex items-center gap-2 text-[12.5px] text-slate-500"><Link to="/briefs" className="hover:text-cobalt">Account Briefs</Link><span>/</span><span className="text-ink dark:text-slate-200">{a.name}</span></div>
+      <div className="no-print mb-3 flex items-center gap-2 text-[12.5px] text-slate-500"><Link to="/briefs" className="hover:text-cobalt">Accounts</Link><span>/</span><span className="text-ink dark:text-slate-200">{a.name}</span></div>
 
       {/* Header & trust strip */}
       <section className="card p-5">
@@ -291,7 +291,7 @@ function Detail({ id }: { id: number }) {
       </Card>
 
       {data.signals.length > 0 && (
-        <Card className="mt-4" title="Next-Need Signals for this account" eyebrow="Workflow 4" bodyClass="p-0">
+        <Card className="mt-4" title="What they may need next" bodyClass="p-0">
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">{data.signals.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <Badge tone="cobalt">{s.title}</Badge>{s.gate && <Badge tone="alert">{s.gate}</Badge>}

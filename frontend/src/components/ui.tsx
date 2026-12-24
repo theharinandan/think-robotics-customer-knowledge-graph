@@ -86,7 +86,7 @@ export function GstinPill({ gstin, state, valid = true }: { gstin: string; state
     <span className={cx('inline-flex items-center gap-1.5 rounded-lg border px-2 py-1', valid ? 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/40' : 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40')}
       title={valid ? 'Offline format + Luhn mod-36 checksum verified' : 'Checksum failed — quarantined'}>
       {valid ? <BadgeCheck className="h-3.5 w-3.5 text-verified" /> : <AlertTriangle className="h-3.5 w-3.5 text-alert" />}
-      <span className="num text-[11.5px] font-medium text-ink dark:text-slate-100">{gstin}</span>
+      <span className="font-mono tabular-nums text-[11.5px] font-medium text-ink dark:text-slate-100">{gstin}</span>
       {state && <span className="text-[11px] text-slate-500 dark:text-slate-400">{state}</span>}
     </span>
   )

@@ -187,7 +187,9 @@ function LineageView({ accountId, field }: { accountId: number; field: string })
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]"><SourceTag source={l.winning_source} /><EvChip id={l.source_record_id} /><span className="text-slate-500">trust {l.trust_rank} · {fmtDate(l.updated_at)}</span></div>
         <div className="mt-2 text-[11.5px] text-slate-600 dark:text-slate-400">Rule: {l.rule}</div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {l.confidence !== undefined && <Badge tone={l.confidence >= 0.9 ? 'verified' : l.confidence >= 0.6 ? 'cobalt' : 'review'} mono>confidence {Math.round(l.confidence * 100)}%</Badge>}
+          {l.confidence !== undefined && <Badge tone={l.confidence >= 0.9 ? 'verified' : l.confidence >= 0.6 ? 'cobalt' : 'review'} mono>{l.level ?? 'confidence'} {Math.round(l.confidence * 100)}%</Badge>}
+          {l.agree && l.agree.length > 1 && <Badge tone="verified">{l.agree.length} systems agree</Badge>}
+          {l.single_source && <Badge tone="slate">Only one system says this</Badge>}
           {l.conflict && <Badge tone="review">Sources disagree</Badge>}
           {l.override_id && <Badge tone="violet">Manual correction</Badge>}
         </div>
@@ -232,10 +234,10 @@ export function EvidenceDrawer() {
   return (
     <>
       <div className={cx('fixed inset-0 z-40 bg-slate-900/10 transition-opacity', drawer ? 'opacity-100' : 'pointer-events-none opacity-0')} onClick={closeDrawer} />
-      <aside className={cx('fixed right-0 top-0 z-50 flex h-screen w-full max-w-[460px] flex-col border-l border-hairline bg-white shadow-drawer transition-transform duration-200 dark:border-slate-800 dark:bg-slate-950',
-        drawer ? 'translate-x-0' : 'translate-x-full')} aria-hidden={!drawer}>
+      <aside className={cx('fixed right-0 top-0 z-50 flex h-screen w-full max-w-[460px] flex-col border-l border-hairline bg-white transition-[transform,visibility] duration-200 dark:border-slate-800 dark:bg-slate-950',
+        drawer ? 'visible translate-x-0 shadow-drawer' : 'invisible translate-x-full')} aria-hidden={!drawer}>
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-hairline px-5 dark:border-slate-800">
-          <div><div className="text-[13px] font-semibold">Provenance & Evidence Inspector</div><div className="text-[11px] text-slate-500">Every claim traces to a raw source record</div></div>
+          <div><div className="text-[13px] font-semibold">Where this came from</div><div className="text-[11px] text-slate-500">The original record behind each claim</div></div>
           <button onClick={closeDrawer} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close inspector"><X className="h-4 w-4" /></button>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4">{drawer && <Body t={drawer} />}</div>

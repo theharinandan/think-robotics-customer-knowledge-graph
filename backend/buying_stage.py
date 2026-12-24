@@ -9,6 +9,12 @@ from .workflows import days_ago, inr
 ORDER = ["Unknown", "Dormant", "Budget opening", "Researching", "Ready to buy", "Waiting for a price", "Deciding on our quote", "Just bought"]
 
 
+def answered(rfq: dict[str, Any], quotes: list[dict[str, Any]]) -> bool:
+    """A quote that left draft, was made on or after the enquiry and shares an item with it has answered it."""
+    skus = {i["sku"] for i in rfq["items"]}
+    return any(q["status"] != "draft" and q["created_at"][:10] >= rfq["date"] and (not skus or skus & {l["sku"] for l in q["lines"]}) for q in quotes)
+
+
 def infer(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[dict[str, Any]] = ()) -> dict[str, Any]:
     def stage(name: str, why: str, evidence: list[str], confidence: float, do: str) -> dict[str, Any]:
         return {"stage": name, "step": ORDER.index(name), "why": why, "evidence": evidence, "confidence": round(confidence, 2), "do": do}
@@ -18,15 +24,19 @@ def infer(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[dict[s
     if sent:
         q = sent[0]
         return stage("Deciding on our quote", f"Quote {q['quote_no']} for {inr(q['total'])} is with them", [], 0.9, "Ask what is holding the decision")
-    quoted = [r for r in acc["rfqs"] if r["status"] == "Quoted" and days_ago(r["date"]) <= 120]
+    rfqs = [r for r in acc["rfqs"] if not answered(r, quotes)]
+    quoted = [r for r in rfqs if r["status"] == "Quoted" and days_ago(r["date"]) <= 120]
     if quoted:
         r = quoted[-1]
         return stage("Deciding on our quote", f"{r['rfq_no']} was quoted ({inr(r['est_value'])}, enquiry {days_ago(r['date'])} days ago)", [r["ev"]], 0.8,
                      "Ask what is holding the decision")
-    open_ = sorted((r for r in acc["rfqs"] if r["status"] in ("Open", "Abandoned BOM") and days_ago(r["date"]) <= 90), key=lambda r: r["date"])
+    open_ = sorted((r for r in rfqs if r["status"] in ("Open", "Abandoned BOM") and days_ago(r["date"]) <= 90), key=lambda r: r["date"])
     if open_:
         r = open_[-1]
         return stage("Waiting for a price", f"{r['rfq_no']} asked for a price {days_ago(r['date'])} days ago and has no quote", [r["ev"]], 0.85, "Send the quote today")
+    won = [q for q in quotes if q["status"] == "won" and days_ago(q["created_at"][:10]) <= 21]
+    if won:
+        return stage("Just bought", f"Won quote {won[0]['quote_no']} for {inr(won[0]['total'])}", [], 0.9, "Check delivery and set-up before selling more")
     recent = [v for v in visits if days_ago(v["started_at"]) <= 14]
     cart = [v for v in recent if v["cart_value"]]
     if cart:

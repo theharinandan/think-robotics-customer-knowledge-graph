@@ -16,7 +16,7 @@ This page describes what SUTRA does to protect customer data and what it does no
 | Role | Can do |
 |---|---|
 | Super Admin | Everything, including users, settings, connectors, erasure and demo reset |
-| Sales Manager | View all accounts, correct golden fields, act on signals, import files, view audit, export |
+| Sales Manager | View all accounts, correct golden fields, act on signals, approve discounts, import files, view audit, export, find and delete a person |
 | Sales Representative | View only accounts in their territories or assigned to them; act on signals |
 | Data Reviewer | View, correct fields, import, approve/reject/split/merge records, view audit |
 | Read-only Analyst | View and export; contact e-mails and phones are masked |
@@ -51,6 +51,8 @@ Every sign-in, user change, import, rollback, merge, split, correction, export, 
 - Contact e-mails and phones are masked for the roles in `SUTRA_MASK_PII_ROLES`.
 - Retention: expired sessions and reset tokens, processed webhook payloads after `SUTRA_RETENTION_DAYS_WEBHOOKS`, and optionally raw records after `SUTRA_RETENTION_DAYS_RAW`, are purged daily or on demand (System Settings).
 - Erasure: a Super Admin can erase every source record behind an account (System Settings). Import rows are scrubbed. The audit log keeps only record ids and the stated reason.
+- One person: a Super Admin or Sales Manager can find someone by e-mail or phone in every table, download what is held, and delete it (Delete a person). The app then searches every table again and shows what is left. Company invoices, GSTINs and the company's e-mail domain stay. A keyed one-way hash is kept so a later import drops the same person again.
+- Website visits store a keyed hash of the network address, never the address. Keep `SUTRA_HASH_KEY` (or `data/hash.key`) secret and backed up.
 - Backups contain customer data. `scripts/backup.sh` writes them with mode 0600; store them encrypted.
 
 ## Compliance

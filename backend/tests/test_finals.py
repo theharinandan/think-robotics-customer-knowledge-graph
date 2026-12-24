@@ -169,7 +169,7 @@ def test_snapshot_is_complete_and_honest(fresh):
     s = fresh.get("/api/snapshot/1").json()
     assert s["identity"]["level"] and s["stage"]["stage"] and s["facts"] and s["say"]["text"]
     assert all(f["level"] in ("Confirmed", "Likely", "Weak", "Unknown") for f in s["facts"])
-    assert any(p["pin"] == "560190" for p in s["pin_issues"])
+    assert any(p["pin"] == "560196" and p["suggestion"]["pin"] == "560106" for p in s["pin_issues"])
     for f in s["facts"]:
         if f["ev"]:
             assert fresh.get(f"/api/evidence/{f['ev']}").status_code == 200
@@ -220,6 +220,22 @@ def test_quote_guards(fresh, as_user):
     # typing a low unit price instead of a discount does not get around approval
     sly = rep.post("/api/quotes", json={"account_id": 1, "delivery_state": "29", "lines": [{"sku": "JETSON-ORIN-NX-16", "qty": 1, "unit_price": 1000}]}).json()
     assert sly["needs_approval"]
+
+
+def test_quote_answers_only_the_enquiries_it_covers(fresh):
+    def send(lines):
+        q = fresh.post("/api/quotes", json={"account_id": 1, "delivery_state": "29", "lines": lines, "play": "STALE_QUOTE"}).json()
+        assert fresh.post(f"/api/quotes/{q['id']}/status", json={"status": "sent"}).status_code == 200
+        assert fresh.post(f"/api/quotes/{q['id']}/status", json={"status": "won"}).status_code == 200
+        return fresh.get("/api/snapshot/1").json()
+
+    before = fresh.get("/api/snapshot/1").json()["action"]
+    assert before["play"] == "STALE_QUOTE" and len(before["lines"]) > 1
+    part = send([{"sku": "JETSON-ORIN-NX-16", "qty": 3}])
+    assert part["stage"]["stage"] == "Waiting for a price"  # the other enquiries still have no answer
+    full = send([{"sku": l["sku"], "qty": l["qty"]} for l in before["lines"]])
+    assert full["stage"]["stage"] == "Just bought"
+    assert not (full["action"] and full["action"]["play"] == "STALE_QUOTE")
 
 
 # ---------------------------------------------------------------- website visits

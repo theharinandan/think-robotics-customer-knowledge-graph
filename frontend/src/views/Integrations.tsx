@@ -260,7 +260,7 @@ export default function Integrations() {
   const [tab, setTab] = useState<'connectors' | 'webhooks' | 'news'>('connectors')
   return (
     <div>
-      <PageHeader eyebrow="Data ingestion" title="Integrations" subtitle="Pull from source-system APIs, receive signed webhooks, and collect public news. Nothing here is connected until an administrator adds it with real credentials. SUTRA never claims a live connection it does not have." />
+      <PageHeader title="Integrations" subtitle="Pull from source-system APIs, receive signed webhooks, and collect public news. Nothing here is connected until an administrator adds it with real credentials. SUTRA never claims a live connection it does not have." />
       <Tabs tabs={[{ id: 'connectors', label: 'API connectors' }, { id: 'webhooks', label: 'Webhooks' }, { id: 'news', label: 'News intelligence' }]} value={tab} onChange={setTab} />
       {tab === 'connectors' && <Connectors />}
       {tab === 'webhooks' && <Webhooks />}

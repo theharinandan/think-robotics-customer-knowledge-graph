@@ -231,8 +231,8 @@ def _conflict_pack(meta: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         rfq(1, "A18", "Krishi Drone Works", "HYD-HIT", 6, "DRONE-SURVEY-KIT", 3, email="krishidrones.accounts@gmail.com", phone="+91 70000 00118", contact_name="Accounts desk"),
         rfq(2, "A22", "Swayam Mobility A.I.", "BLR-BEL", 9, "LIDAR-SS-2D3D", 4, email="swayam.purchase@yahoo.com", phone="+91 70000 00122", contact_name="Purchase desk"),
         rfq(3, "A43", "Akaash Maping Drones", "GGN-UV", 11, "TR-0615-BLDC-4PK", 40, email="akashmaps@gmail.com", phone="+91 70000 00143", contact_name="Store in-charge"),
-        # misspelt name, one wrong digit in the PIN (560190 does not exist), nothing else to go on
-        rfq(4, "A01", "Vaayu Autonomus Systems", "BLR-YEL", 2, "JETSON-ORIN-NX-16", 6) | {"pin": "560190"},
+        # misspelt name, one wrong digit in the PIN (560196 does not exist), nothing else to go on
+        rfq(4, "A01", "Vaayu Autonomus Systems", "BLR-YEL", 2, "JETSON-ORIN-NX-16", 6) | {"pin": "560196"},
         # right company, one wrong character in the GSTIN
         rfq(5, "A01", "Vayu Autonomous Systems", "BLR-YEL", 4, "JETSON-AGX-ORIN-64", 1, gstin=corrupt_gstin(vayu, "digit"), email=f"stores@{meta['A01']['domain']}"),
         # looks like Garuda Aerial Intelligence, but the valid GSTIN carries another PAN: must never merge
