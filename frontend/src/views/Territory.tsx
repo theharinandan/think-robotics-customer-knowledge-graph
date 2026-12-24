@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDownUp, Download, Loader2, Network, Search, X } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { post, useApi, useDataVersion, type Facet, type TerritoryResult, type TerritoryRow } from '../lib/api'
-import { downloadText, fmtDate, inr, inrAxis, toCsv } from '../lib/format'
+import { downloadFrom, post, useApi, useDataVersion, type Facet, type TerritoryResult, type TerritoryRow } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { useUi } from '../lib/ui-store'
+import { fmtDate, inr, inrAxis } from '../lib/format'
 import { Link, useRouter } from '../lib/router'
 import { Badge, Card, CHART_GRID, CHART_INK, Empty, ErrorBox, EvList, Kpi, PageHeader, cx } from '../components/ui'
 
@@ -14,6 +16,11 @@ const FACET_TONE: Record<string, string> = {
   trigger: 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300',
   min_spend: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300',
   max_spend: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300',
+  no_open_tickets: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300',
+  status: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200',
+  purchased_within_days: 'border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300',
+  purchased_since: 'border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300',
+  pin: 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300',
   open_tickets: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300',
   text: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300',
 }
@@ -26,6 +33,8 @@ export default function Territory() {
   const initial = search.get('q') ?? ''
   const summary = useApi<{ examples: string[] }>('/api/territory/summary')
   const [query, setQuery] = useState(initial)
+  const { can } = useAuth()
+  const { toast } = useUi()
   const [result, setResult] = useState<TerritoryResult | null>(null)
   const [facets, setFacets] = useState<Facet[] | null>(null)
   const [busy, setBusy] = useState(false)
@@ -55,11 +64,8 @@ export default function Territory() {
       <span className="inline-flex items-center gap-1">{label}{sort.key === key && <ArrowDownUp className="h-3 w-3" />}</span>
     </th>
   )
-  const exportCsv = () => {
-    const cols = [{ key: 'account_id', label: 'Account ID' }, { key: 'name', label: 'Account' }, { key: 'region', label: 'Region' }, { key: 'area', label: 'Hub' }, { key: 'pin', label: 'PIN' },
-      { key: 'vertical', label: 'Vertical' }, { key: 'revenue', label: 'Lifetime Revenue (INR)' }, { key: 'open_pipeline', label: 'Open Pipeline (INR)' }, { key: 'health', label: 'Health' },
-      { key: 'open_tickets', label: 'Open Tickets' }, { key: 'signals', label: 'Signals' }, { key: 'last_order', label: 'Last Order' }, { key: 'top_categories', label: 'Top Categories' }, { key: 'evidence', label: 'Evidence' }]
-    downloadText('territory-query.csv', toCsv(rows as unknown as Record<string, unknown>[], cols), 'text/csv')
+  const exportCsv = async () => {
+    try { await downloadFrom('/api/territory/export', 'territory-query.csv', { query, facets }) } catch (e) { toast((e as Error).message, 'err') }
   }
 
   return (
@@ -80,10 +86,10 @@ export default function Territory() {
         {facets && (
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-hairline pt-3 dark:border-slate-800">
             <span className="eyebrow mr-1">Parsed filters</span>
-            {facets.length === 0 && <span className="text-[12px] text-slate-400">None — showing all 48 accounts</span>}
+            {facets.length === 0 && <span className="text-[12px] text-slate-400">None — showing every account you can see</span>}
             {facets.map((f, i) => (
               <span key={`${f.type}-${i}`} className={cx('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium', FACET_TONE[f.type] ?? FACET_TONE.text)}>
-                <span className="text-[10px] uppercase tracking-wide opacity-60">{f.type.replace('_', ' ')}</span>{f.label}
+                <span className="text-[10px] uppercase tracking-wide opacity-60">{f.type.replace(/_/g, ' ')}</span>{f.label}
                 <button onClick={() => removeFacet(i)} className="ml-0.5 rounded-full p-0.5 hover:bg-black/5" aria-label={`Remove ${f.label}`}><X className="h-3 w-3" /></button>
               </span>
             ))}
@@ -117,7 +123,7 @@ export default function Territory() {
                 </div>
               )}
             </Card>
-            <Card title="Accounts" eyebrow={`${rows.length} results · click headers to sort`} bodyClass="p-0" action={<button className="btn" onClick={exportCsv} disabled={!rows.length}><Download className="h-3.5 w-3.5" />CSV</button>}>
+            <Card title="Accounts" eyebrow={`${rows.length} results · click headers to sort`} bodyClass="p-0" action={can('data:export') && <button className="btn" onClick={exportCsv} disabled={!rows.length} title="Export the full result (audited)"><Download className="h-3.5 w-3.5" />CSV</button>}>
               {rows.length === 0 ? <div className="p-4"><Empty>No accounts match. Remove a filter pill to widen the territory.</Empty></div> : (
                 <div className="max-h-[520px] overflow-auto">
                   <table className="w-full">

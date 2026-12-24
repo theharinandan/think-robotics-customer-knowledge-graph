@@ -3,7 +3,8 @@ import { Building2, CornerDownLeft, FileSearch, Search } from 'lucide-react'
 import { api } from '../lib/api'
 import { useRouter } from '../lib/router'
 import { useUi } from '../lib/ui-store'
-import { NAV } from './Shell'
+import { ADMIN_NAV, NAV } from './Shell'
+import { useAuth } from '../lib/auth'
 import { cx, Badge } from './ui'
 
 interface Hit { type: 'account' | 'evidence'; id: number | string; label: string; sub?: string; kind?: string; account_id?: number }
@@ -12,6 +13,7 @@ interface Item { key: string; label: string; sub?: string; icon: 'nav' | 'accoun
 export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, openEvidence } = useUi()
   const { navigate } = useRouter()
+  const { can } = useAuth()
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[]>([])
   const [idx, setIdx] = useState(0)
@@ -28,13 +30,13 @@ export function CommandPalette() {
 
   const items = useMemo<Item[]>(() => {
     const close = () => setPaletteOpen(false)
-    const nav = NAV.filter((n) => !q || n.label.toLowerCase().includes(q.toLowerCase()))
+    const nav = [...NAV, ...ADMIN_NAV].filter((n) => (!n.perm || can(n.perm)) && (!q || n.label.toLowerCase().includes(q.toLowerCase())))
       .map((n) => ({ key: `nav-${n.to}`, label: n.label, sub: 'Go to view', icon: 'nav' as const, run: () => { navigate(n.to); close() } }))
     const acc = hits.map((h) => h.type === 'account'
       ? { key: `a-${h.id}`, label: h.label, sub: h.sub, icon: 'account' as const, badge: h.kind, run: () => { navigate(h.kind === 'prospect' ? '/leads' : `/briefs/${h.id}`); close() } }
       : { key: `e-${h.id}`, label: h.label, sub: 'Open provenance', icon: 'evidence' as const, run: () => { openEvidence(String(h.id)); close() } })
     return [...acc, ...nav]
-  }, [hits, q, navigate, setPaletteOpen, openEvidence])
+  }, [hits, q, navigate, setPaletteOpen, openEvidence, can])
 
   if (!paletteOpen) return null
   return (

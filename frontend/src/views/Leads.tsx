@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpRight, ClipboardCopy, Loader2, Mail, Rocket, Sparkles, X } from 'lucide-react'
 import { bumpData, post, useApi, type Lead } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { fmtDate, inr } from '../lib/format'
 import { Link, useRouter } from '../lib/router'
 import { useUi } from '../lib/ui-store'
@@ -33,6 +34,7 @@ function LeadCard({ lead, onOutreach }: { lead: Lead; onOutreach: (l: Lead) => v
   const { toast } = useUi()
   const { navigate } = useRouter()
   const [busy, setBusy] = useState(false)
+  const { can } = useAuth()
   const promote = async () => {
     setBusy(true)
     try {
@@ -62,10 +64,11 @@ function LeadCard({ lead, onOutreach }: { lead: Lead; onOutreach: (l: Lead) => v
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px]"><span className="text-slate-500">Bundle:</span>{lead.recommended_bundle.map((b) => <Badge key={b.sku} mono>{b.sku}</Badge>)}<span className="num ml-auto font-semibold">{inr(lead.est_value)}</span></div>
       <div className="mt-1 text-[11.5px] text-slate-500">{lead.budget_note} · <EvList ids={lead.evidence} max={4} /></div>
+      {lead.fact_status && <div className="mt-1 text-[11px] italic text-slate-400">{lead.fact_status}</div>}
       <div className="mt-auto flex flex-wrap gap-2 pt-3">
-        {lead.promotable
+        {lead.promotable && can('accounts:edit')
           ? <button className="btn-primary" onClick={promote} disabled={busy}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Rocket className="h-3.5 w-3.5" />}Promote Lead to Active Graph</button>
-          : <Link to={`/briefs/${lead.account_id}`} className="btn-primary">Open Account Brief<ArrowUpRight className="h-3.5 w-3.5" /></Link>}
+          : !lead.promotable && <Link to={`/briefs/${lead.account_id}`} className="btn-primary">Open Account Brief<ArrowUpRight className="h-3.5 w-3.5" /></Link>}
         <button className="btn" onClick={() => onOutreach(lead)}><Mail className="h-3.5 w-3.5" />Generate Cold Outreach Brief</button>
       </div>
     </div>
