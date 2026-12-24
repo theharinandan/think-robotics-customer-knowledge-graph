@@ -18,7 +18,7 @@ export const NAV: NavEntry[] = [
   { to: '/quotes', label: 'Quotes', icon: Receipt, perm: 'accounts:view', group: 'Sell' },
   { to: '/briefs', label: 'Accounts', icon: Briefcase, perm: 'accounts:view', group: 'Explore' },
   { to: '/territory', label: 'Territory', icon: Map, perm: 'accounts:view', group: 'Explore' },
-  { to: '/leads', label: 'New leads', icon: Target, perm: 'accounts:view', group: 'Explore' },
+  { to: '/leads', label: 'Find new customers', icon: Target, perm: 'accounts:view', group: 'Explore' },
   { to: '/signals', label: 'Next needs', icon: Zap, perm: 'accounts:view', group: 'Explore' },
   { to: '/graph', label: 'Knowledge graph', icon: Network, perm: 'accounts:view', group: 'Explore' },
   { to: '/command', label: 'Overview', icon: Gauge, perm: 'accounts:view', group: 'Explore' },
@@ -97,7 +97,7 @@ function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: { collapsed
   )
 }
 
-interface Status { accounts: number; over_merged_clusters: number; raw_records: number; synthetic_only: boolean }
+interface Status { demo: boolean; accounts: number; over_merged_clusters: number; raw_records: number; synthetic_only: boolean }
 
 function UserMenu() {
   const { me, logout } = useAuth()
@@ -151,7 +151,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
             <BadgeCheck className="h-3.5 w-3.5" />Mod-36 checked
           </div>
         )}
-        {data?.synthetic_only && (
+        {data?.demo && (
           <button onClick={() => { setWalkthrough(!walkthrough); if (!walkthrough) navigate('/') }} aria-pressed={walkthrough} className="btn px-2 sm:px-3" title="Guided tour">
             <PlayCircle className="h-4 w-4" /><span className="hidden sm:inline">Guided tour</span>
           </button>
@@ -175,7 +175,7 @@ const STEPS = [
   { to: '/meet/1', title: 'Meeting brief', text: 'One phone screen: what to say, what to avoid, how sure we are, each with its proof.' },
   { to: '/quotes/new?account=1', title: 'Quote', text: 'Items filled in, GST split worked out. Give 10% off and it asks for a manager.' },
   { to: '/territory?q=Karnataka%20and%20Pune%20accounts%20buying%20NVIDIA%20Jetson%20with%20spend%20%3E%205L', title: 'Territory', text: 'A plain question becomes filters you can edit.' },
-  { to: '/leads', title: 'New leads', text: 'Companies we do not sell to yet, scored with the reason and the source.' },
+  { to: '/leads', title: 'Find new customers', text: 'Paste a trade fair list. See who is already a customer, who is new and who to call first.' },
   { to: '/proof', title: 'Hard test', text: 'Pick any number, get 1,500 new messy records, see the score and every mistake.' },
   { to: '/proof?tab=off', title: 'Switch off a system', text: 'Turn the CRM off. Facts become unknown, and no companies get mixed up.' },
   { to: '/privacy', perm: 'privacy:manage', title: 'Delete a person', text: 'Find someone in every table, delete them, then search again to prove it.' },
@@ -256,7 +256,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={() => setMobileOpen(true)} />
         <main id="main" className="mx-auto w-full max-w-[1480px] flex-1 px-4 py-4 sm:px-6 sm:py-6">
-          {status?.synthetic_only && <Walkthrough />}
+          {status?.demo && <Walkthrough />}
           {children}
         </main>
         <footer className="no-print border-t border-hairline px-4 pb-20 pt-3 text-[12px] text-slate-500 sm:px-6 lg:pb-3 dark:border-slate-800">

@@ -344,3 +344,97 @@ def test_scripts_keep_their_type_when_windows_says_text_plain():
         assert mimetypes.guess_type("a.js")[0] == "text/javascript"
     finally:
         mimetypes.add_type(before, ".js")
+
+
+# ---------------------------------------------------------------- finding new customers
+def check_list(c, text=None, **kw):
+    r = c.post("/api/leads/check", data={"text": text} if text is not None else None, **kw)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_messy_list_is_sorted_into_customers_repeats_and_new_companies(fresh):
+    before = fresh.get("/api/dashboard").json()["kpis"]
+    d = check_list(fresh, fresh.get("/api/leads/sample").json()["text"])
+    by = {x["row"]: x for x in d["items"]}
+    assert by[1]["status"] == "customer" and by[1]["account"]["name"].startswith("Vayu Autonomous")  # misspelt, all capitals, 'Bangalore'
+    assert by[2]["status"] in ("customer", "unsure") and by[13]["status"] in ("customer", "unsure")  # same name, no other proof: never 'new'
+    assert by[4]["status"] == "repeat" and by[4]["same_as"] == 3
+    assert by[14]["status"] == "skipped"
+    assert by[3]["status"] == "new" and by[3]["level"] == "Call first" and by[3]["pitch_from"] == "asked" and by[3]["pitch"][0]["sku"] == "LIDAR-SS-2D3D"
+    assert by[12]["level"] == "Later"  # a print shop is not a robotics buyer
+    assert by[7]["pitch_from"] == "similar" and by[7]["first_order"] > 0
+    assert d["summary"]["rows"] == 15 == sum(d["summary"][k] for k in ("new", "unsure", "customer", "known", "repeat", "skipped"))
+    assert fresh.get("/api/dashboard").json()["kpis"] == before  # checking saves nothing
+
+
+def test_list_accepts_plain_lines_and_files(fresh):
+    d = check_list(fresh, "Shree Drones, Coimbatore, 98000 00010, wants LiDAR\nNova Public School\tPune")
+    a, b = sorted(d["items"], key=lambda x: x["row"])
+    assert a["given"] == {"name": "Shree Drones", "city": "Coimbatore", "phone": "98000 00010", "note": "wants LiDAR"} and a["status"] == "new"
+    assert b["city"] == "Pune" and b["vertical"] == "STEAM/University Robotics Labs"
+    f = check_list(fresh, files={"file": ("fair.csv", b"Company Name,City,Requirement\nShree Drones,Coimbatore,lidar\n", "text/csv")})
+    assert f["items"][0]["pitch"][0]["sku"] == "LIDAR-SS-2D3D"
+    for bad in ({"data": {"text": "  "}}, {"files": {"file": ("x.csv", b"City,Phone\nPune,1\n", "text/csv")}}, {"files": {"file": ("x.xls", b"abc", "text/csv")}}):
+        assert fresh.post("/api/leads/check", **bad).status_code == 400
+
+
+def test_schools_with_the_same_name_in_two_towns_stay_apart(fresh):
+    d = check_list(fresh, "Company,City\nDelhi Public School Kolhapur,Kolhapur\nDelhi Public School Solapur,Solapur\nKendriya Vidyalaya 1,Pune\nKendriya Vidyalaya 11,Pune")
+    assert d["summary"]["new"] == 4
+    fresh.post("/api/leads/save", json={"list_name": "Schools", "rows": [x["given"] for x in d["items"]]})
+    names = {l["name"] for l in fresh.get("/api/leads/discover").json()["prospects"]}
+    assert {"Delhi Public School Kolhapur", "Delhi Public School Solapur"} <= names
+
+
+def test_saving_checks_again_so_a_customer_is_never_saved_as_new(fresh):
+    known = next(a for a in fresh.get("/api/today").json()["items"] if a["kind"] == "account")["name"]
+    r = fresh.post("/api/leads/save", json={"list_name": "Fair", "rows": [{"name": known, "city": "Pune"}, {"name": "Shree Drones", "city": "Coimbatore", "note": "wants LiDAR"}]}).json()
+    assert r["saved"] == 1 and r["left_out"] == 1
+    lead = next(l for l in fresh.get("/api/leads/discover").json()["prospects"] if l["name"] == "Shree Drones")
+    assert lead["triggers"][0]["kind"] == "Enquiry" and "LiDAR" in lead["message"]["en"] and "news" not in lead["message"]["en"]
+    assert [b["sku"] for b in lead["recommended_bundle"]] == ["LIDAR-SS-2D3D"]  # what they asked for, not what others bought
+    again = check_list(fresh, "Shree Drones, Coimbatore")
+    assert again["items"][0]["status"] == "known"
+    assert fresh.post("/api/leads/save", json={"list_name": "Fair", "rows": [{"name": known}]}).status_code == 400
+
+
+def test_first_messages_never_name_another_customer(fresh):
+    d = fresh.get("/api/leads/discover").json()
+    customers = {a["name"] for a in fresh.get("/api/today").json()["items"] if a["kind"] == "account"}
+    texts = [(l["name"], l["message"]["en"]) for l in d["prospects"] + d["whitespace"]]
+    texts += [(l["name"], fresh.get(f"/api/leads/{l['lead_id']}/outreach").json()["markdown"]) for l in d["prospects"][:3] + d["whitespace"][:3]]
+    texts += [(x["name"], x["message"]["en"]) for x in check_list(fresh, fresh.get("/api/leads/sample").json()["text"])["items"] if x.get("message")]
+    for name, text in texts:
+        assert not [c for c in customers if c != name and c in text]
+
+
+def test_a_rep_does_not_see_whose_customer_it_is_outside_their_area(fresh, as_user):
+    owner = next(a for a in fresh.get("/api/today").json()["items"] if a["kind"] == "account" and a["city"] == "Pune")
+    rep = as_user("rep.south@sutra.local")
+    d = check_list(rep, f"{owner['name']}, Pune")
+    x = d["items"][0]
+    assert rep.get(f"/api/snapshot/{owner['account_id']}").status_code == 404
+    assert x["status"] in ("customer", "unsure") and x["account"]["name"] is None and x["account"]["account_id"] is None
+    if x["status"] == "unsure":
+        assert "another team" in x["why"][0]
+    # a lead the rep brings from outside the area stays with them, and nothing else opens up
+    n = len(rep.get("/api/today").json()["items"])
+    assert rep.post("/api/leads/save", json={"list_name": "Fair", "rows": [{"name": "Shree Drones", "city": "Coimbatore", "note": "lidar"}, {"name": owner["name"], "city": "Pune"}]}).json() == {"saved": 1, "left_out": 1, "outside_territory": 1}
+    assert "Shree Drones" in {l["name"] for l in rep.get("/api/leads/discover").json()["prospects"]} and len(rep.get("/api/today").json()["items"]) == n + 1
+
+
+def test_deleted_people_are_marked_on_a_new_list(fresh):
+    who = fresh.get("/api/briefs/1").json()["contacts"][0]["email"]
+    assert fresh.post("/api/privacy/erase", json={"identifier": who, "reason": "asked by mail"}).status_code == 200
+    x = check_list(fresh, f"Quiet Example Traders, Kochi, {who}")["items"][0]
+    assert x["do_not_contact"] and who not in json.dumps(x)
+    assert fresh.post("/api/leads/save", json={"list_name": "Fair", "rows": [{"name": "Quiet Example Traders", "city": "Kochi", "email": who}]}).status_code == 400
+
+
+def test_where_to_look_uses_our_own_invoices(fresh):
+    d = fresh.get("/api/leads/where").json()
+    assert [p["lifetime"] for p in d["profiles"]] == sorted((p["lifetime"] for p in d["profiles"]), reverse=True)
+    assert all(p["starts_with"] and p["again"] <= p["customers"] for p in d["profiles"])
+    accounts = {a["account_id"]: a for a in d["introductions"]}
+    assert accounts and all(a["orders"] >= 3 and "Open" not in a["why"] for a in accounts.values())

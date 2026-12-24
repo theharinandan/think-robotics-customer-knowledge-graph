@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 
 from .. import audit
 from .. import database as db
-from .. import graph_engine, workflows
+from .. import graph_engine, opportunities, workflows
+from ..config import get_settings
 from ..gstin_utils import HONESTY_BADGE, validate_gstin
 from ..pipeline import EDITABLE_FIELDS, State, get_state, run_pipeline
 from ..security import User, account_visible, client_ip, get_conn, iso, mask_pii, require
@@ -115,7 +116,7 @@ def status(user: User = Depends(require("accounts:view")), conn: db.Conn = Depen
         "SELECT origin, COUNT(*) AS n FROM raw_records GROUP BY origin").fetchall()}
     return {"status": "ok", "version": st.version, "raw_records": len(st.records), "accounts": len(st.active_accounts()),
             "over_merged_clusters": st.metrics.get("over_merged_clusters"), "badge": HONESTY_BADGE,
-            "data_origins": origins, "synthetic_only": set(origins) <= {"synthetic"},
+            "data_origins": origins, "synthetic_only": set(origins) <= {"synthetic"}, "demo": get_settings().demo_mode,
             "database": conn.dialect, "time": datetime.now().isoformat(timespec="seconds")}
 
 
@@ -342,9 +343,11 @@ def territory_parse(q: str = Query(default="", max_length=500), user: User = Dep
 def leads(user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
     res = workflows.discover_leads(scoped_state(conn, user))
     for l in res["prospects"]:
-        l["fact_status"] = "Public signals are unverified third-party reports; the score is an inference."
+        l["fact_status"] = "From news or a list, not checked by us. The score is our estimate."
+        l["message"] = opportunities.lead_message(l)
     for l in res["whitespace"]:
-        l["fact_status"] = "Purchase history is from ERP records; the opportunity is an inference from peer buying."
+        l["fact_status"] = "What they bought comes from invoices. That they may need this is our estimate."
+        l["message"] = opportunities.lead_message(l)
     return out(user, res)
 
 
@@ -355,7 +358,7 @@ def promote(lead_id: str, request: Request, user: User = Depends(require("accoun
     if not lead:
         raise HTTPException(404, "Lead not found")
     if not lead["promotable"]:
-        raise HTTPException(400, "Only net-new prospects can be promoted")
+        raise HTTPException(400, "Only new companies can be added as customers")
     acc = st.accounts[lead["account_id"]]
     db.upsert(conn, "promotions", {"anchor": acc["anchor"]}, {"promoted_at": iso(), "user_id": user.id})
     audit.record(conn, "lead.promoted", user, entity_type="account", entity_id=lead["account_id"],

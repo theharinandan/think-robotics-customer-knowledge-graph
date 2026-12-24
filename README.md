@@ -34,7 +34,7 @@ Press **Guided tour** in the top bar and the app walks through these.
 3. **Meeting brief** (`/meet/1`): one phone screen with what to say, what to avoid, what they looked at on the website, and how sure each fact is. Every claim opens its source record.
 4. **Quote** (`/quotes/new?account=1`): items filled in from open enquiries, CGST+SGST or IGST worked out. A 10% discount waits for a manager.
 5. **Territory** (`/territory`): *"Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L"* becomes editable filters.
-6. **New leads** (`/leads`): companies not yet sold to, with the reasons and the source.
+6. **Find new customers** (`/leads`): press **Try a messy sample**. A trade fair list is split into customers you already have, repeats, and new companies ranked by who to call first, with what to talk about and a message in English and Hindi. The other tabs show happy customers to ask for introductions and where to look for more companies.
 7. **Hard test** (`/proof`): type any number, get about 1,500 new messy records, and see the match rate, the wrong joins, three simpler methods on the same records, and every mistake.
 8. **Switch a system off** (`/proof?tab=off`): remove the CRM and watch facts become unknown.
 9. **Delete a person** (`/privacy`): find someone in every table, delete them, search again.
@@ -106,7 +106,7 @@ API documentation is served at `/api/docs` (OpenAPI).
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest backend/tests -q          # 119 tests, on SQLite
+python -m pytest backend/tests -q          # 127 tests, on SQLite
 TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost/sutra_test python -m pytest backend/tests -q
 ```
 

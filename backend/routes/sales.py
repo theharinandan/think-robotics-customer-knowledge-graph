@@ -6,16 +6,17 @@ import json
 import threading
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
-from .. import audit, benchmark, buying_stage, lookup, opportunities, outage, pins, privacy, quotes, visit_plan, workflows
+from .. import audit, benchmark, buying_stage, lookup, opportunities, outage, pins, privacy, prospecting, quotes, visit_plan, workflows
 from .. import database as db
 from ..gstin_utils import STATE_CODES
 from ..hashing import hash_ip
-from ..pipeline import SOURCES, get_state, load_decisions, run_pipeline
+from ..importer import ImportError_
+from ..pipeline import SOURCES, get_state, ingest_records, load_decisions, run_pipeline
 from ..seed_data import CATALOG
-from ..security import User, client_ip, get_conn, iso, limiter, require
+from ..security import User, account_visible, client_ip, get_conn, iso, limiter, require
 from .core import out, scoped_state
 
 router = APIRouter(prefix="/api", tags=["sales"])
@@ -114,6 +115,75 @@ def snapshot(account_id: int, user: User = Depends(require("accounts:view")), co
         "contacts": [{"name": c["name"], "title": c.get("title"), "email": c["email"], "ev": c["ev"]} for c in acc["contacts"][:3]], "news": acc["public_signals"][:2],
         "quotes": [{"id": q["id"], "quote_no": q["quote_no"], "status": q["status"], "total": q["total"]} for q in qs[:3]],
     })
+
+
+# ============================================================================ find new customers
+MAX_LIST_BYTES = 2 * 1024 * 1024
+
+
+def _check_rows(conn: db.Conn, user: User, rows: list[dict[str, str]]) -> dict[str, Any]:
+    """Compare a list with everything we know. People who asked to be deleted come back without their details."""
+    clean = privacy.filter_incoming(conn, rows)
+    gone = {i for i, (a, b) in enumerate(zip(rows, clean), 1) if a != b}
+    res = prospecting.check(get_state(conn), scoped_state(conn, user), [{k: v for k, v in r.items() if v} for r in clean], load_decisions(conn), db.get_meta(conn, "er_config", None))
+    for x in res["items"]:
+        x["do_not_contact"] = x["row"] in gone
+    return res
+
+
+@router.post("/leads/check")
+def leads_check(request: Request, text: Optional[str] = Form(default=None, max_length=400_000), file: Optional[UploadFile] = File(default=None),
+                user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    """Who on this list is already a customer, who is new, who to call first. Nothing is saved."""
+    if not limiter.hit(f"list:{user.id}", 20):
+        raise HTTPException(429, "Too many lists in a minute. Wait a little.")
+    content = file.file.read(MAX_LIST_BYTES + 1) if file is not None else None
+    if content is not None and len(content) > MAX_LIST_BYTES:
+        raise HTTPException(413, "File is larger than 2 MB. Split the list.")
+    try:
+        rows = prospecting.read_list(text, file.filename if file is not None else None, content)
+    except ImportError_ as e:
+        raise HTTPException(400, str(e)) from e
+    res = _check_rows(conn, user, rows)
+    audit.record(conn, "leads.list_checked", user, entity_type="list", after=res["summary"], ip=client_ip(request))
+    return out(user, res)
+
+
+@router.get("/leads/sample")
+def leads_sample(_user: User = Depends(require("accounts:view"))):
+    return {"text": prospecting.SAMPLE}
+
+
+class SaveLeads(BaseModel):
+    list_name: str = Field(min_length=2, max_length=80)
+    rows: list[dict[str, str]] = Field(min_length=1, max_length=200)
+
+
+@router.post("/leads/save")
+def leads_save(req: SaveLeads, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    """Add new companies to New leads. The list is checked again here, so a customer can never be saved as new."""
+    rows = [{k: v.strip()[:1000] for k, v in r.items() if k in prospecting.FIELDS and v.strip()} for r in req.rows]
+    res = _check_rows(conn, user, rows)
+    new = [x for x in res["items"] if x["status"] == "new" and not x["do_not_contact"]]
+    if not new:
+        raise HTTPException(400, "All of these are already in the app. Check the list again to see where.")
+    saved = ingest_records(conn, prospecting.to_records(new, req.list_name.strip()), "list")
+    audit.record(conn, "leads.list_saved", user, entity_type="list", after={"list": req.list_name, "records": [s["record_id"] for s in saved]}, ip=client_ip(request))
+    run_pipeline(conn)
+    st, ids = get_state(conn), {x["record_id"] for x in saved}
+    accs = {st.account_of[r] for r in ids if r in st.account_of}
+    # Whoever brought the lead keeps it, even outside their usual area. Only companies made of these rows alone, so this never opens someone else's customer.
+    kept = sorted(a for a in accs if not account_visible(user, st.accounts[a]) and set(st.accounts[a]["record_ids"]) <= ids)
+    if kept:
+        conn.executemany("INSERT INTO account_assignments(user_id, account_id, assigned_at, assigned_by) VALUES (?,?,?,?)", [(user.id, a, iso(), user.id) for a in kept])
+        audit.record(conn, "user.assignments_changed", user, entity_type="user", entity_id=user.id, after={"added": kept, "why": "leads they brought"}, ip=client_ip(request))
+        conn.commit()
+    return {"saved": len(saved), "left_out": len(req.rows) - len(saved), "outside_territory": len(kept)}
+
+
+@router.get("/leads/where")
+def leads_where(user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    return out(user, prospecting.where(scoped_state(conn, user)))
 
 
 # ============================================================================ visit plan

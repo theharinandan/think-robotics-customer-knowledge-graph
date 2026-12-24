@@ -234,6 +234,18 @@ def different_business(a: list[str], b: list[str]) -> bool:
     return bool(ra and rb) and max(_ratio(x, y) for x in ra for y in rb) < 0.6
 
 
+@lru_cache(maxsize=1)
+def _place_words() -> frozenset[str]:
+    from . import pins
+    return frozenset(_fold_token(w) for w in [*CITY_ALIASES, *CITY_ALIASES.values(), *pins.CITY_DISTRICTS, *((p["district"] or "").lower() for p in pins.directory().values())] if w.isalpha())
+
+
+def different_town(a: list[str], b: list[str]) -> bool:
+    """'Delhi Public School Kolhapur' and 'Delhi Public School Solapur': the names differ only in the town, so they are two places."""
+    ra, rb = [t for t in a if t not in b], [t for t in b if t not in a]
+    return len(ra) == len(rb) == 1 and {ra[0], rb[0]} <= _place_words()
+
+
 def blocking_keys(f: dict[str, Any]) -> list[str]:
     keys = []
     if f["pan"]:
@@ -475,7 +487,7 @@ def _join_by_name_and_place(g: nx.Graph, recs: dict[str, dict[str, Any]], feats:
             if near.has_edge(i, j):
                 continue
             sim, x, y = max(((name_similarity(recs[x].get("name"), recs[y].get("name")), x, y) for x in names[i] for y in names[j]), default=(0.0, "", ""))
-            if sim >= SAME_NAME and not different_business(feats[x]["folded"], feats[y]["folded"]):
+            if sim >= SAME_NAME and not different_business(feats[x]["folded"], feats[y]["folded"]) and not different_town(feats[x]["folded"], feats[y]["folded"]):
                 near.add_edge(i, j, sim=sim, a=x, b=y)
 
     out: list[dict[str, Any]] = []

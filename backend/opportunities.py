@@ -29,7 +29,7 @@ PLAYS: dict[str, dict[str, Any]] = {
     "NEXT_NEED": {"name": "Next need", "rate": 0.25, "go": "quote", "about": "What they own points to what they will need next."},
     "WIN_BACK": {"name": "Win back", "rate": 0.12, "go": "message", "about": "Used to buy, silent for six months or more."},
     "WHITESPACE": {"name": "Never bought", "rate": 0.10, "go": "message", "about": "Similar customers buy this. They never have."},
-    "NEW_LEAD": {"name": "New company", "rate": 0.06, "go": "message", "about": "Not a customer yet, but the public news fits what we sell."},
+    "NEW_LEAD": {"name": "New company", "rate": 0.06, "go": "message", "about": "Not a customer yet, but the news or their own enquiry fits what we sell."},
 }
 
 
@@ -78,7 +78,7 @@ def _worth(lines: list[dict[str, Any]]) -> float:
 
 
 def _short(name: str) -> str:
-    return name.split(" (")[0]
+    return name.split(" (")[0].split(" — ")[0]
 
 
 def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[dict[str, Any]],
@@ -160,7 +160,8 @@ def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[d
 # --------------------------------------------------------------------------- ready-to-send messages
 def message(play: str, acc: dict[str, Any], c: dict[str, Any], who: str | None) -> dict[str, str]:
     """Plain, editable text. No price promise, no stock promise, no claim about who we are partnered with."""
-    first = (who or "").split(" ")[0]
+    words = (who or "").split()
+    first = " ".join(words[:2] if words and words[0].lower().rstrip(".") in ("prof", "dr", "mr", "mrs", "ms", "shri", "smt") else words[:1])
     hi_en, hi_hi = f"Hi {first}," if first else "Hello,", f"नमस्ते {first} जी," if first else "नमस्ते,"
     item = c["headline"]
     en = {
@@ -173,6 +174,9 @@ def message(play: str, acc: dict[str, Any], c: dict[str, Any], who: str | None) 
         "WIN_BACK": "It has been a while since your last order with us. Has the project moved on, or was there something we could have done better? An honest answer helps us.",
         "WHITESPACE": f"Teams doing similar work have started using {item}. Would it be useful if I share how they use it?",
         "NEW_LEAD": f"I read about your recent news: {item}. Think Robotics supplies robotics and edge AI hardware to teams like yours. Who looks after hardware buying at your side?",
+        "LEAD_ASKED": f"Thank you for your interest in {item}. Is this still needed? Tell me the quantity and the delivery city, and I can send a GST quotation today.",
+        "LEAD_LIST": f"Think Robotics supplies robotics and edge AI hardware in India. Teams in your field often start with {item}. Are you planning anything like this in the next three months?",
+        "REFERRAL": "Thank you for buying from us again. Do you know another team that could use the same kind of hardware? If you introduce us, I will look after them personally.",
     }[play]
     hi = {
         "FIX_FIRST": f"आपकी समस्या ({item}) के बारे में लिख रहा हूँ। हमारी सपोर्ट टीम से बात कर रहे हैं और आज ही आपको ठीक होने की तारीख बताएँगे।",
@@ -184,11 +188,27 @@ def message(play: str, acc: dict[str, Any], c: dict[str, Any], who: str | None) 
         "WIN_BACK": "काफ़ी समय से आपका ऑर्डर नहीं आया। क्या प्रोजेक्ट बदल गया, या हमसे कोई कमी रह गई? आपकी सीधी राय से हमें मदद मिलेगी।",
         "WHITESPACE": f"आप जैसा काम करने वाली टीमें {item} इस्तेमाल करने लगी हैं। क्या बताऊँ कि वे इसे कैसे काम में लेती हैं?",
         "NEW_LEAD": f"आपकी ताज़ा ख़बर पढ़ी: {item}। Think Robotics रोबोटिक्स और एज AI हार्डवेयर देता है। आपके यहाँ हार्डवेयर की ख़रीद कौन देखते हैं?",
+        "LEAD_ASKED": f"{item} में रुचि दिखाने के लिए धन्यवाद। क्या अभी भी ज़रूरत है? मात्रा और डिलीवरी शहर बता दीजिए, GST कोटेशन आज ही भेज सकते हैं।",
+        "LEAD_LIST": f"Think Robotics भारत में रोबोटिक्स और एज AI हार्डवेयर देता है। आपके क्षेत्र की टीमें अक्सर {item} से शुरुआत करती हैं। क्या अगले तीन महीनों में ऐसी कोई योजना है?",
+        "REFERRAL": "हमसे दोबारा ख़रीदने के लिए धन्यवाद। क्या आप किसी और टीम को जानते हैं जिसे ऐसा हार्डवेयर चाहिए? आप मिलवा दें तो उनका पूरा ध्यान हम रखेंगे।",
     }[play].replace("लिख रहा हूँ", "लिख रहे हैं")
     e, h = f"{hi_en}\n\n{en}\n\nThink Robotics", f"{hi_hi}\n\n{hi}\n\nThink Robotics"
     # Text only: the demo's phone numbers are made up and could belong to a real person, so no number is ever put in the link.
     return {"en": e, "hi": h, "whatsapp_en": "https://wa.me/?text=" + urlquote(e), "whatsapp_hi": "https://wa.me/?text=" + urlquote(h),
             "mail": f"mailto:?subject={urlquote('Think Robotics: ' + item[:60])}&body={urlquote(e)}"}
+
+
+def lead_message(lead: dict[str, Any]) -> dict[str, str]:
+    """First message to a company in New leads. It never names another customer or what they spend."""
+    items = " and ".join(_short(b["name"]) for b in lead["recommended_bundle"][:2]) or "robotics and edge AI hardware"
+    t = lead["triggers"][0] if lead["triggers"] else None
+    if not lead["promotable"]:
+        return message("WHITESPACE", {}, {"headline": items}, None)
+    if t and t["kind"] == "Enquiry":
+        return message("LEAD_ASKED", {}, {"headline": t["title"].removeprefix("Asked for ")}, None)
+    if t and t["kind"] != "List":
+        return message("NEW_LEAD", {}, {"headline": t["title"]}, None)
+    return message("LEAD_LIST", {}, {"headline": items}, None)
 
 
 # --------------------------------------------------------------------------- the list
@@ -233,7 +253,7 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
              "lines": [_line(b["sku"], 1) for b in l["recommended_bundle"][:2]], "rate": r, "expected": round(val * r * sure, 2)}
         items.append({**c, "score": c["expected"] * c["urgency"], "id": f"{aid}:NEW_LEAD", "account_id": aid, "name": l["name"], "kind": "prospect", "vertical": l["vertical"], "area": l["area"], "city": l["city"],
                       "pin": l["pin"], "health": None, "contact": None, "play_name": PLAYS["NEW_LEAD"]["name"], "go": "message", "working": (aid, "NEW_LEAD") in worked, "stage": None, "identity": None, "also": [],
-                      "message": message("NEW_LEAD", {}, c, None)})
+                      "message": lead_message(l)})
     items.sort(key=lambda i: (-i["score"], i["account_id"]))
     for n, i in enumerate(items, 1):
         i["rank"] = n

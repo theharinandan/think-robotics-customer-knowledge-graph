@@ -534,7 +534,7 @@ def territory_summary(conn: db.Conn, state: State) -> dict[str, Any]:
 
 
 # ============================================================================ Workflow 3: Lead Discovery
-KIND_WEIGHT = {"Funding": 1.0, "Tender": 0.9, "Grant": 0.85, "Hiring": 0.8, "Launch": 0.7}
+KIND_WEIGHT = {"Funding": 1.0, "Enquiry": 0.95, "Tender": 0.9, "Grant": 0.85, "Hiring": 0.8, "Launch": 0.7, "List": 0.3}
 KEYWORD_FIT = ["jetson", "orin", "lidar", "ros2", "isaac", "drone", "cobot", "6-dof", "edge-ai", "edge ai", "stereo", "perception",
                "soldering", "brushless", "embedded vision", "tensorrt", "deepstream"]
 
@@ -570,37 +570,38 @@ def discover_leads(state: State) -> dict[str, Any]:
         best = max(p["public_signals"], key=lambda s: KIND_WEIGHT.get(s["kind"], 0.5) * float(s["confidence"] or 0.6) * _recency(days_ago(s["date"])))
         trig = min(30.0, 30 * KIND_WEIGHT.get(best["kind"], 0.5) * float(best["confidence"] or 0.6) * _recency(days_ago(best["date"]))
                    + 3 * (len(p["public_signals"]) - 1))
-        same_area = [a for a in active if a.get("pin") == p.get("pin")]
-        same_region = [a for a in active if a["region"] == p["region"]]
+        same_area = [a for a in active if p.get("pin") and a.get("pin") == p["pin"]]
+        same_region = [a for a in active if p["region"] != "Other" and a["region"] == p["region"]]
         hub = min(20.0, 6 * len(same_area) + 1.0 * len(same_region))
         b_txt, b_note = _budget_from_text(text)
-        budget = b_txt or {"Funding": 14, "Tender": 15, "Grant": 12, "Hiring": 10, "Launch": 9}.get(best["kind"], 8)
+        budget = b_txt or {"Funding": 14, "Tender": 15, "Grant": 12, "Hiring": 10, "Launch": 9, "Enquiry": 12}.get(best["kind"], 6)
         if not b_note:
-            b_note = f"{best['kind']} trigger implies budget cycle"
+            b_note = {"List": "Budget not known", "Enquiry": "They asked for this, budget not known"}.get(best["kind"], f"{best['kind']} news usually means there is a budget")
         look = sorted([a for a in same_region if a["vertical"] == p["vertical"]] or peers, key=lambda a: -a["lifetime_revenue"])[:3]
         bundle_counts: dict[str, float] = defaultdict(float)
         for a in look:
             for s in a["skus"][:4]:
                 bundle_counts[s["sku"]] += s["amount"]
-        bundle = [sku_card(s) for s, _ in sorted(bundle_counts.items(), key=lambda x: -x[1])[:3]]
+        asked = [s for s, c in CATALOG.items() if any(e["kind"] == "Enquiry" and c["name"] in e["title"] for e in p["public_signals"])]
+        bundle = [sku_card(s) for s in asked or [s for s, _ in sorted(bundle_counts.items(), key=lambda x: -x[1])[:3]]]
         reasoning = []
         if same_area:
-            reasoning.append(f"Shares the {p['area']} ({p['pin']}) corridor with {len(same_area)} active account(s): " + ", ".join(a["name"] for a in same_area[:3]) + ".")
+            reasoning.append(f"{len(same_area)} {'customer' if len(same_area) == 1 else 'customers'} in the same PIN {p['pin']}: " + ", ".join(a["name"] for a in same_area[:3]).rstrip(".") + ".")
         if look:
-            reasoning.append(f"Closest graph lookalike: {look[0]['name']} ({look[0]['vertical']}, {inr(look[0]['lifetime_revenue'])} lifetime, "
-                             f"top category {look[0]['categories'][0]['category'] if look[0]['categories'] else 'n/a'}).")
+            reasoning.append(f"Most like {look[0]['name']} ({look[0]['vertical']}), who bought {inr(look[0]['lifetime_revenue'])} so far"
+                             + (f", mostly {look[0]['categories'][0]['category']}." if look[0]["categories"] else "."))
         if kw:
-            reasoning.append("Public text mentions " + ", ".join(kw[:5]) + ", which Think Robotics sells.")
+            reasoning.append("The text mentions " + ", ".join(kw[:5]) + ", which fits our products.")
         score = round(fit + trig + hub + budget)
         leads.append({
-            "lead_id": f"LEAD-P-{p['account_id']}", "type": "Net-New Prospect", "account_id": p["account_id"],
+            "lead_id": f"LEAD-P-{p['account_id']}", "type": "New company", "account_id": p["account_id"],
             "name": p["name"], "vertical": p["vertical"], "region": p["region"], "city": p["city"], "area": p["area"], "pin": p["pin"],
             "domain": p["domain"], "score": score,
             "breakdown": [
-                {"factor": "Hardware/Vertical Fit", "score": round(fit, 1), "max": 30},
-                {"factor": "Public Trigger Recency & Strength", "score": round(trig, 1), "max": 30},
-                {"factor": "Hub/Corridor Graph Proximity", "score": round(hub, 1), "max": 20},
-                {"factor": "Estimated Budget Capacity", "score": round(budget, 1), "max": 20},
+                {"factor": "Fits what we sell", "score": round(fit, 1), "max": 30},
+                {"factor": "Strong and recent reason", "score": round(trig, 1), "max": 30},
+                {"factor": "Customers nearby", "score": round(hub, 1), "max": 20},
+                {"factor": "Likely budget", "score": round(budget, 1), "max": 20},
             ],
             "budget_note": b_note, "reasoning": reasoning, "recommended_bundle": bundle,
             "lookalikes": [{"account_id": a["account_id"], "name": a["name"]} for a in look],
@@ -638,26 +639,26 @@ def discover_leads(state: State) -> dict[str, Any]:
             if not sku:
                 continue
             top_users = sorted(users, key=lambda u: -u["lifetime_revenue"])[:3]
-            reasoning = [f"{len(users)}/{len(peers)} {a['vertical']} peers buy {cat}; {a['name']} has never ordered it.",
-                         "Lookalikes: " + ", ".join(u["name"] for u in top_users) + "."]
+            reasoning = [f"{len(users)} of {len(peers)} other {a['vertical']} customers buy {cat}. {a['name']} never has.",
+                         "They include " + ", ".join(u["name"] for u in top_users).rstrip(".") + "."]
             if corridor:
-                reasoning.append(f"{len(corridor)} same-corridor peer(s) in {a['region']}.")
+                reasoning.append(f"{len(corridor)} of the same kind in {a['region']}.")
             if branch_gap:
-                reasoning.append("Sister GSTIN branches in " + ", ".join(b["state_name"] for b in branch_gap) + " can be seeded in parallel.")
+                reasoning.append("They also have GSTIN branches in " + ", ".join(b["state_name"] for b in branch_gap) + ".")
             ev = [s["evidence"][0] for s in a["skus"][:2]] + [p["ev"] for p in recent[:1]]
             ev += [next(s["evidence"][0] for s in u["skus"] if CATALOG[s["sku"]]["category"] == cat) for u in top_users[:2]]
             ws.append({
-                "lead_id": f"LEAD-W-{a['account_id']}-{re.sub(r'[^A-Z]', '', cat.upper())[:6]}", "type": "Expansion Whitespace",
+                "lead_id": f"LEAD-W-{a['account_id']}-{re.sub(r'[^A-Z]', '', cat.upper())[:6]}", "type": "Could buy more",
                 "account_id": a["account_id"], "name": a["name"], "vertical": a["vertical"], "region": a["region"],
                 "city": a["city"], "area": a["area"], "pin": a["pin"], "domain": a["domain"],
                 "score": round(fit + trig + hub + budget), "category": cat,
                 "breakdown": [
-                    {"factor": "Hardware/Vertical Fit", "score": fit, "max": 30},
-                    {"factor": "Public Trigger Recency & Strength", "score": trig, "max": 30},
-                    {"factor": "Hub/Corridor Graph Proximity", "score": hub, "max": 20},
-                    {"factor": "Estimated Budget Capacity", "score": budget, "max": 20},
+                    {"factor": "Fits what we sell", "score": fit, "max": 30},
+                    {"factor": "Strong and recent reason", "score": trig, "max": 30},
+                    {"factor": "Customers nearby", "score": hub, "max": 20},
+                    {"factor": "Likely budget", "score": budget, "max": 20},
                 ],
-                "budget_note": f"Lifetime spend {inr(a['lifetime_revenue'])}", "reasoning": reasoning,
+                "budget_note": f"Has bought {inr(a['lifetime_revenue'])} so far", "reasoning": reasoning,
                 "recommended_bundle": [sku_card(sku)], "lookalikes": [{"account_id": u["account_id"], "name": u["name"]} for u in top_users],
                 "evidence": list(dict.fromkeys(ev)), "triggers": recent, "est_value": round(list_price(sku) * (3 if list_price(sku) < 100000 else 1), 2),
                 "promotable": False,
@@ -689,17 +690,16 @@ def outreach_brief(state: State, lead_id: str) -> dict[str, Any] | None:
         return None
     trig = lead["triggers"][0] if lead["triggers"] else None
     bundle = ", ".join(b["name"] for b in lead["recommended_bundle"])
-    subject = (f"{lead['name']}: congrats on the {trig['kind'].lower()}, and scaling your {lead['vertical']} stack"
-               if trig else f"{lead['name']}: {lead.get('category', lead['vertical'])} for your {lead['region']} programme")
+    news = trig if trig and trig["kind"] not in ("List", "Enquiry") else None
+    subject = (f"{lead['name']}: congratulations on the {news['kind'].lower()}" if news else f"{lead['name']}: {lead.get('category') or 'robotics and edge AI hardware'} for your team")
     lines = [f"**Subject:** {subject}", "", f"Hi {lead['name'].split(' ')[0]} team,", ""]
-    if trig:
-        lines.append(f"Saw \"{trig['title']}\" ({trig['date']}) [{trig['ev']}]. Congratulations.")
-    for r in lead["reasoning"][:2]:
-        lines.append(r)
+    if news:
+        lines.append(f"Saw \"{news['title']}\" ({news['date']}). Congratulations.")
+    # The reasons stay with us: they name other customers and what they spend.
     lines += ["", f"Teams like yours typically pair this stage with **{bundle}**. Think Robotics can supply the hardware along with PCB, "
               f"3D-printing and Build Box services, so you deal with one supplier. A pilot bundle would be about "
               f"{inr(lead['est_value'])}; we will confirm stock and the delivery date for {lead.get('area') or lead.get('city')} in the quote.", "",
-              "Open to a 20-minute technical call this week?", "", "— Think Robotics B2B Desk", "",
+              "Open to a 20-minute technical call this week?", "", "Think Robotics", "",
               "Evidence: " + " ".join(f"[{e}]" for e in lead["evidence"])]
     return {"lead_id": lead_id, "subject": subject, "markdown": "\n".join(lines), "evidence": lead["evidence"]}
 
