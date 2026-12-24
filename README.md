@@ -12,13 +12,13 @@ SUTRA turns scattered customer records (CRM, GST invoices, support tickets, web 
 
 | How | Command |
 |---|---|
-| Local, one command (SQLite) | `./run.sh` (macOS/Linux) or `run.bat` (Windows) |
+| Local, one command (SQLite) | Windows: double-click `run.bat` (needs Python 3.11+). macOS/Linux: `./run.sh` |
 | Docker Compose (PostgreSQL) | `cp .env.example .env`, edit it, then `docker compose up -d --build` |
 | Manual | `pip install -r requirements.txt && uvicorn backend.main:app --port 8000` |
 
 Open **http://127.0.0.1:8000** and sign in as `admin@sutra.local`.
 
-- Set `SUTRA_ADMIN_PASSWORD` before the first start to choose the password, or read the generated one from `data/initial-admin-password.txt`.
+- Set `SUTRA_ADMIN_PASSWORD` before the first start to choose the password. Otherwise `run.bat` uses `SutraDemo2026` for the local demo, and every other way writes a generated one to `data/initial-admin-password.txt`.
 - In demo mode five more users share the demo password (`SUTRA_DEMO_PASSWORD`, defaulting to the admin password): `manager@`, `rep.south@` (Bengaluru, Chennai, Hyderabad), `rep.west@` (Pune, NCR), `reviewer@` and `analyst@`, all `@sutra.local`.
 
 Deployment, backups and scaling: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Security model: [docs/SECURITY.md](docs/SECURITY.md).
@@ -106,7 +106,7 @@ API documentation is served at `/api/docs` (OpenAPI).
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest backend/tests -q          # 118 tests, on SQLite
+python -m pytest backend/tests -q          # 119 tests, on SQLite
 TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost/sutra_test python -m pytest backend/tests -q
 ```
 

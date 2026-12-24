@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -85,6 +86,14 @@ async def lifespan(app: FastAPI):
     jobs.stop()
 
 
+def fix_mime_types() -> None:
+    """Windows reads file types from the registry, where .js is sometimes text/plain. With nosniff that is a blank page."""
+    for ext, kind in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"), (".woff2", "font/woff2"),
+                      (".json", "application/json"), (".webmanifest", "application/manifest+json")):
+        mimetypes.add_type(kind, ext)
+
+
+fix_mime_types()
 app = FastAPI(title="SUTRA: Customer Knowledge Graph & Sales Intelligence", version="2.0.0", lifespan=lifespan,
               docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 

@@ -330,3 +330,17 @@ def test_migration_up_and_down(tmp_path, monkeypatch):
     assert not (new & tables()) and "accounts_fts" in tables()
     alembic("upgrade", "head")
     assert new <= tables()
+
+
+def test_scripts_keep_their_type_when_windows_says_text_plain():
+    import mimetypes
+
+    from backend.main import fix_mime_types
+    before = mimetypes.guess_type("a.js")[0]
+    mimetypes.add_type("text/plain", ".js")
+    try:
+        assert mimetypes.guess_type("a.js")[0] == "text/plain"
+        fix_mime_types()
+        assert mimetypes.guess_type("a.js")[0] == "text/javascript"
+    finally:
+        mimetypes.add_type(before, ".js")
