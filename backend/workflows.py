@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
+
 import urllib.request
 from collections import defaultdict
 from datetime import date
@@ -14,7 +14,7 @@ from typing import Any
 from . import database as db
 from .gstin_utils import HONESTY_BADGE
 from .pipeline import State
-from .seed_data import CATALOG, HUBS, REFERENCE_DATE
+from .seed_data import CATALOG, HUBS, REFERENCE_DATE, list_price
 
 NANO, NX, AGX = "JETSON-ORIN-NANO-SUPER", "JETSON-ORIN-NX-16", "JETSON-AGX-ORIN-64"
 JETSONS = {NANO, NX, AGX}
@@ -39,7 +39,7 @@ def inr(v: float) -> str:
 
 def sku_card(sku: str) -> dict[str, Any]:
     c = CATALOG[sku]
-    return {"sku": sku, "name": c["name"], "unit_price": c["price"], "category": c["category"]}
+    return {"sku": sku, "name": c["name"], "unit_price": list_price(sku), "category": c["category"]}
 
 
 # ============================================================================ Workflow 4: Next-Need Signals
@@ -63,12 +63,12 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         trig = sorted(recent_triggers, key=lambda p: days_ago(p["date"]))
         age = days_ago(trig[0]["date"])
         units = max(4, min(24, skus[NANO]["qty"]))
-        value = units * CATALOG[NX]["price"] + CATALOG["SVC-PCB-STACK"]["price"]
+        value = units * list_price(NX) + list_price("SVC-PCB-STACK")
         conf = min(0.95, 0.62 + 0.3 * float(trig[0].get("confidence") or 0.7))
         out.append({
             "rule": "PROTOTYPE_TO_PRODUCTION", "title": "Prototyping-to-Production Upgrade",
             "rationale": f"Bought {skus[NANO]['qty']}× Jetson Orin Nano Super dev kits and just announced "
-                         f"{' + '.join(sorted({p['kind'] for p in trig}))} — typical move from prototype fleet to production modules.",
+                         f"{' + '.join(sorted({p['kind'] for p in trig}))}. That is a typical moment to move from prototypes to production modules.",
             "trigger_evidence": skus[NANO]["evidence"][:3] + [p["ev"] for p in trig],
             "recommended": [sku_card(NX), sku_card(AGX), sku_card("SVC-PCB-STACK")],
             "est_value": round(value, 2), "urgency": _urgency(age), "confidence": round(conf, 2),
@@ -77,11 +77,11 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
     has_compute = [s for s in skus if s in JETSONS or s == "COBOT-6DOF-KIT"]
     if has_compute and not (VISION & set(skus)):
         units = max(2, min(8, sum(skus[s]["qty"] for s in has_compute)))
-        value = units * (CATALOG["ARDUCAM-STEREO-IND"]["price"] + CATALOG["LIDAR-SS-2D3D"]["price"])
+        value = units * (list_price("ARDUCAM-STEREO-IND") + list_price("LIDAR-SS-2D3D"))
         age = days_ago(acc["last_order_date"])
         out.append({
             "rule": "PERCEPTION_STACK", "title": "Perception Stack Completion",
-            "rationale": f"Owns {', '.join(CATALOG[s]['name'].split(' (')[0] for s in has_compute)} but no stereo vision or LiDAR on record — "
+            "rationale": f"Owns {', '.join(CATALOG[s]['name'].split(' (')[0] for s in has_compute)} but no stereo vision or LiDAR on record: "
                          "robots without ranging cannot navigate or pick reliably.",
             "trigger_evidence": [e for s in has_compute for e in skus[s]["evidence"][:2]],
             "recommended": [sku_card("ARDUCAM-STEREO-IND"), sku_card("LIDAR-SS-2D3D")],
@@ -92,10 +92,10 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
     drone_invoices = [i for i in acc["invoices"] if any(l["sku"] in DRONE_SKUS for l in i["lines"])]
     if len(drone_invoices) >= 2:
         age = days_ago(drone_invoices[-1]["date"])
-        value = CATALOG["SVC-BULK-SOURCING"]["price"] + 2 * CATALOG["SVC-3DP-BATCH"]["price"]
+        value = list_price("SVC-BULK-SOURCING") + 2 * list_price("SVC-3DP-BATCH")
         out.append({
             "rule": "DRONE_FLEET_SCALING", "title": "Drone Fleet Scaling",
-            "rationale": f"{len(drone_invoices)} repeat orders of brushless motor packs / survey drone kits — fleet is scaling past hobby-volume buying.",
+            "rationale": f"{len(drone_invoices)} repeat orders of brushless motor packs / survey drone kits. The fleet is scaling past hobby-volume buying.",
             "trigger_evidence": [i["ev"] for i in drone_invoices],
             "recommended": [sku_card("SVC-BULK-SOURCING"), sku_card("SVC-3DP-BATCH")],
             "est_value": round(value, 2), "urgency": "Immediate 0-30d" if age <= 45 else "Near-Term 30-60d",
@@ -106,10 +106,10 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
               (acc["vertical"].startswith("STEAM") and p["kind"] == "Launch")]
     if grants:
         g = sorted(grants, key=lambda p: days_ago(p["date"]))[0]
-        value = 2 * CATALOG["SVC-BUILDBOX"]["price"] + 6 * CATALOG["YIHUA-938D"]["price"]
+        value = 2 * list_price("SVC-BUILDBOX") + 6 * list_price("YIHUA-938D")
         out.append({
             "rule": "LAB_TURNKEY_EXPANSION", "title": "Lab & Turnkey Expansion",
-            "rationale": f"{g['kind']} announced {days_ago(g['date'])} days ago — new lab seats need turnkey kits and soldering benches.",
+            "rationale": f"{g['kind']} announced {days_ago(g['date'])} days ago. New lab seats need turnkey kits and soldering benches.",
             "trigger_evidence": [g["ev"]] + [s["evidence"][0] for s in acc["skus"][:1]],
             "recommended": [sku_card("SVC-BUILDBOX"), sku_card("YIHUA-938D")],
             "est_value": round(value, 2), "urgency": _urgency(days_ago(g["date"])),
@@ -195,20 +195,20 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
 
     hook_parts, hook_ev = [], []
     if pub:
-        hook_parts.append(f"Congratulate {acc['name']} on \"{pub['title']}\" ({days_ago(pub['date'])} days ago)")
+        hook_parts.append(f"Congratulate them on \"{pub['title']}\" ({days_ago(pub['date'])} days ago).")
         hook_ev.append(pub["ev"])
     if last_inv:
         names = ", ".join(l["name"].split(" (")[0] for l in last_inv["lines"][:2])
-        hook_parts.append(f"anchor on their latest order ({names}, {inr(last_inv['amount'])} on {last_inv['date']})")
+        hook_parts.append(f"Ask how the last order is working out: {names} ({inr(last_inv['amount'])}, {last_inv['date']}).")
         hook_ev.append(last_inv["ev"])
     if not hook_parts:
-        hook_parts.append(f"Introduce Think Robotics' {acc['vertical']} stack to {acc['name']}")
-    opening = {"text": "; ".join(hook_parts) + ".", "evidence": hook_ev}
+        hook_parts.append(f"Introduce what Think Robotics supplies for {acc['vertical']} teams.")
+    opening = {"text": " ".join(hook_parts), "evidence": hook_ev}
 
     questions = []
     if any(s["sku"] in JETSONS for s in acc["skus"]):
         ev = [e for s in acc["skus"] if s["sku"] in JETSONS for e in s["evidence"][:1]]
-        questions.append({"text": "Which JetPack / Isaac ROS version is your fleet standardised on, and are you planning a move to Orin NX/AGX production modules?", "evidence": ev})
+        questions.append({"text": "Which JetPack / Isaac ROS version is your fleet standardised on, and are you planning a move to Orin NX or AGX production modules?", "evidence": ev})
     if any(s["sku"] == "COBOT-6DOF-KIT" for s in acc["skus"]):
         questions.append({"text": "What payload and cycle-time targets do the cobot cells need to hit next quarter?", "evidence": [s["evidence"][0] for s in acc["skus"] if s["sku"] == "COBOT-6DOF-KIT"]})
     if any(s["sku"] in DRONE_SKUS for s in acc["skus"]):
@@ -217,7 +217,9 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
         questions.append({"text": f"Does procurement for the {', '.join(b['state_name'] for b in acc['gstin_branches'][1:])} branch(es) run centrally from {acc['gstin_branches'][0]['state_name']}?",
                           "evidence": [f"EV-{state.records[b['record_ids'][0]]['seq']:04d}" for b in acc["gstin_branches"]]})
     if open_rfqs:
-        questions.append({"text": f"RFQ {open_rfqs[0]['rfq_no']} is still {open_rfqs[0]['status'].lower()} — what blocked the BOM decision?", "evidence": [open_rfqs[0]["ev"]]})
+        questions.append({"text": f"RFQ {open_rfqs[0]['rfq_no']} is still {open_rfqs[0]['status'].lower()}. What is holding the decision?", "evidence": [open_rfqs[0]["ev"]]})
+    for q in questions:
+        q["evidence"] = list(dict.fromkeys(q["evidence"]))
     if not questions:
         questions.append({"text": f"What does the 2027 roadmap for your {acc['vertical']} programme look like?", "evidence": [acc["lineage"].get("vertical", {}).get("source_record_id", acc["record_ids"][0])]})
 
@@ -226,17 +228,17 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
         risks.append({"text": f"Unresolved {t['severity']} ticket {t['ticket_no']}: {t['subject']}. Get a resolution ETA from support before any upsell.", "evidence": [t["ev"]]})
     for i in acc["invoices"]:
         if i["payment_status"] == "Overdue":
-            risks.append({"text": f"Invoice {i['invoice_no']} ({inr(i['amount'])}) is overdue — align with finance before quoting new credit terms.", "evidence": [i["ev"]]})
+            risks.append({"text": f"Invoice {i['invoice_no']} ({inr(i['amount'])}) is overdue. Align with finance before quoting new credit terms.", "evidence": [i["ev"]]})
     if days_ago(acc["last_order_date"]) > 180 and acc["invoices"]:
-        risks.append({"text": f"No order since {acc['last_order_date']} — re-qualify budget owner.", "evidence": [acc["invoices"][-1]["ev"]]})
+        risks.append({"text": f"No order since {acc['last_order_date']}. Check who owns the budget now.", "evidence": [acc["invoices"][-1]["ev"]]})
     if not risks:
         risks.append({"text": "No open friction: no High/Critical tickets and no overdue invoices.", "evidence": [t["ev"] for t in acc["tickets"][:1]]})
 
     cross = [{"text": f"{s['title']}: {', '.join(r['name'] for r in s['recommended'])} (~{inr(s['est_value'])}, {s['urgency']})"
-                      + (" — HOLD: resolve support first" if s["gate"] else ""),
+                      + (". Hold this until support is resolved" if s["gate"] else ""),
               "evidence": s["trigger_evidence"][:4]} for s in signals]
     if not cross and acc["kind"] == "account":
-        cross.append({"text": "No rule-based expansion signal yet — nurture with quarterly roadmap check-in.", "evidence": []})
+        cross.append({"text": "No clear next product yet. Check in each quarter about their plans.", "evidence": []})
 
     prep = {"opening_hook": opening, "discovery_questions": questions, "risk_mitigation": risks, "cross_sell": cross}
     md = brief_markdown(acc, prep, signals)
@@ -330,7 +332,7 @@ STOP = {"accounts", "account", "buying", "buy", "buyers", "buyer", "customers", 
         "the", "who", "that", "have", "has", "recent", "open", "orders", "order", "spend", "spending", "spent", "no", "without",
         "of", "for", "a", "an", "any", "all", "show", "me", "list", "find", "tickets", "ticket", "support", "companies", "company",
         "labs", "lab", "plus", "&", "on", "at", "to", "is", "are", "than", "more", "less", "above", "below", "over", "under",
-        "purchases", "purchased", "bought", "region", "hub", "hubs", "unresolved", "issues", "rma", "ltd", "pvt"}
+        "purchases", "purchased", "products", "product", "lifetime", "revenue", "value", "which", "where", "whose", "since", "last", "past", "days", "months", "complaints", "complaint", "lakh", "lakhs", "crore", "rs", "inr", "₹", "bought", "region", "hub", "hubs", "unresolved", "issues", "rma", "ltd", "pvt"}
 
 
 def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
@@ -384,7 +386,36 @@ def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
                 if not any(f["type"] == "trigger" and f["value"] == kind for f in facets):
                     facets.append({"type": "trigger", "value": kind, "label": f"Recent {kind} (≤120d)"})
                 take(*m.span())
-    if re.search(r"open (support )?tickets?|unresolved|support issues|\brma\b|open rma", q):
+    # explicit PIN codes
+    for m in re.finditer(r"\b([1-9]\d{5})\b", q):
+        if free(*m.span()):
+            geo = {"kind": "pin", "value": m.group(1), "label": f"PIN {m.group(1)}"}
+            if not any(f["type"] == "geo" and f["value"] == geo for f in facets):
+                facets.append({"type": "geo", "value": geo, "label": geo["label"]})
+            take(*m.span())
+    # purchase date window
+    m = re.search(r"\b(?:in the |within the )?(?:last|past)\s+(\d{1,4})\s*(day|days|month|months|year|years)\b", q)
+    if m and free(*m.span()):
+        n, unit = int(m.group(1)), m.group(2)
+        days = n * (365 if unit.startswith("year") else 30 if unit.startswith("month") else 1)
+        facets.append({"type": "purchased_within_days", "value": days, "label": f"Purchased in last {n} {unit}"})
+        take(*m.span())
+    m = re.search(r"\b(?:since|after|from)\s+(20\d\d)(?:-(\d\d))?\b", q)
+    if m and free(*m.span()):
+        since = f"{m.group(1)}-{m.group(2) or '01'}-01"
+        facets.append({"type": "purchased_since", "value": since, "label": f"Purchased since {since[:7]}"})
+        take(*m.span())
+    # customer status
+    if re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q):
+        facets.append({"type": "status", "value": "dormant", "label": "Dormant (no order in 180d)"})
+        take(*re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q).span())
+    elif re.search(r"\bactive (customers?|accounts?|buyers?)\b", q):
+        facets.append({"type": "status", "value": "active", "label": "Active (ordered in 180d)"})
+        take(*re.search(r"\bactive\b", q).span())
+    if re.search(r"\b(no|without) (open )?(support )?(tickets?|complaints?|issues)\b", q):
+        facets.append({"type": "no_open_tickets", "value": True, "label": "No open support tickets"})
+        take(*re.search(r"\b(no|without) (open )?(support )?(tickets?|complaints?|issues)\b", q).span())
+    elif re.search(r"open (support )?tickets?|unresolved|support issues|\brma\b|open rma|complaints?", q):
         facets.append({"type": "open_tickets", "value": True, "label": "Open support tickets"})
     residual = []
     for m in re.finditer(r"[^\s]+", q):
@@ -410,7 +441,7 @@ def _geo_match(acc: dict[str, Any], geo: dict[str, str]) -> bool:
     return False
 
 
-def territory_query(conn: sqlite3.Connection, state: State, query: str = "",
+def territory_query(conn: db.Conn, state: State, query: str = "",
                     facets: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if facets is None:
         facets, _ = parse_territory_query(query)
@@ -429,6 +460,10 @@ def territory_query(conn: sqlite3.Connection, state: State, query: str = "",
     mins = [float(f["value"]) for f in facets if f["type"] == "min_spend"]
     maxs = [float(f["value"]) for f in facets if f["type"] == "max_spend"]
     need_tickets = any(f["type"] == "open_tickets" for f in facets)
+    no_tickets = any(f["type"] == "no_open_tickets" for f in facets)
+    within = [int(f["value"]) for f in facets if f["type"] == "purchased_within_days"]
+    since = [str(f["value"]) for f in facets if f["type"] == "purchased_since"]
+    statuses = {f["value"] for f in facets if f["type"] == "status"}
 
     rows = []
     for acc in state.active_accounts():
@@ -449,6 +484,16 @@ def territory_query(conn: sqlite3.Connection, state: State, query: str = "",
             continue
         open_t = [t for t in acc["tickets"] if t["status"] != "Resolved"]
         if need_tickets and not open_t:
+            continue
+        if no_tickets and open_t:
+            continue
+        if within and days_ago(acc["last_order_date"]) > min(within):
+            continue
+        if since and not any(i["date"] >= max(since) for i in acc["invoices"]):
+            continue
+        if "dormant" in statuses and days_ago(acc["last_order_date"]) <= 180:
+            continue
+        if "active" in statuses and days_ago(acc["last_order_date"]) > 180:
             continue
         if fts_ids is not None and acc["account_id"] not in fts_ids:
             continue
@@ -479,7 +524,7 @@ def territory_query(conn: sqlite3.Connection, state: State, query: str = "",
     }
 
 
-def territory_summary(conn: sqlite3.Connection, state: State) -> dict[str, Any]:
+def territory_summary(conn: db.Conn, state: State) -> dict[str, Any]:
     res = territory_query(conn, state, "", [])
     return {"kpis": res["kpis"], "hub_revenue": res["hub_revenue"],
             "examples": ["Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L",
@@ -489,7 +534,7 @@ def territory_summary(conn: sqlite3.Connection, state: State) -> dict[str, Any]:
 
 
 # ============================================================================ Workflow 3: Lead Discovery
-KIND_WEIGHT = {"Funding": 1.0, "Tender": 0.9, "Grant": 0.85, "Hiring": 0.8, "Launch": 0.7}
+KIND_WEIGHT = {"Funding": 1.0, "Enquiry": 0.95, "Tender": 0.9, "Grant": 0.85, "Hiring": 0.8, "Launch": 0.7, "List": 0.3}
 KEYWORD_FIT = ["jetson", "orin", "lidar", "ros2", "isaac", "drone", "cobot", "6-dof", "edge-ai", "edge ai", "stereo", "perception",
                "soldering", "brushless", "embedded vision", "tensorrt", "deepstream"]
 
@@ -525,37 +570,38 @@ def discover_leads(state: State) -> dict[str, Any]:
         best = max(p["public_signals"], key=lambda s: KIND_WEIGHT.get(s["kind"], 0.5) * float(s["confidence"] or 0.6) * _recency(days_ago(s["date"])))
         trig = min(30.0, 30 * KIND_WEIGHT.get(best["kind"], 0.5) * float(best["confidence"] or 0.6) * _recency(days_ago(best["date"]))
                    + 3 * (len(p["public_signals"]) - 1))
-        same_area = [a for a in active if a.get("pin") == p.get("pin")]
-        same_region = [a for a in active if a["region"] == p["region"]]
+        same_area = [a for a in active if p.get("pin") and a.get("pin") == p["pin"]]
+        same_region = [a for a in active if p["region"] != "Other" and a["region"] == p["region"]]
         hub = min(20.0, 6 * len(same_area) + 1.0 * len(same_region))
         b_txt, b_note = _budget_from_text(text)
-        budget = b_txt or {"Funding": 14, "Tender": 15, "Grant": 12, "Hiring": 10, "Launch": 9}.get(best["kind"], 8)
+        budget = b_txt or {"Funding": 14, "Tender": 15, "Grant": 12, "Hiring": 10, "Launch": 9, "Enquiry": 12}.get(best["kind"], 6)
         if not b_note:
-            b_note = f"{best['kind']} trigger implies budget cycle"
+            b_note = {"List": "Budget not known", "Enquiry": "They asked for this, budget not known"}.get(best["kind"], f"{best['kind']} news usually means there is a budget")
         look = sorted([a for a in same_region if a["vertical"] == p["vertical"]] or peers, key=lambda a: -a["lifetime_revenue"])[:3]
         bundle_counts: dict[str, float] = defaultdict(float)
         for a in look:
             for s in a["skus"][:4]:
                 bundle_counts[s["sku"]] += s["amount"]
-        bundle = [sku_card(s) for s, _ in sorted(bundle_counts.items(), key=lambda x: -x[1])[:3]]
+        asked = [s for s, c in CATALOG.items() if any(e["kind"] == "Enquiry" and c["name"] in e["title"] for e in p["public_signals"])]
+        bundle = [sku_card(s) for s in asked or [s for s, _ in sorted(bundle_counts.items(), key=lambda x: -x[1])[:3]]]
         reasoning = []
         if same_area:
-            reasoning.append(f"Shares the {p['area']} ({p['pin']}) corridor with {len(same_area)} active account(s): " + ", ".join(a["name"] for a in same_area[:3]) + ".")
+            reasoning.append(f"{len(same_area)} {'customer' if len(same_area) == 1 else 'customers'} in the same PIN {p['pin']}: " + ", ".join(a["name"] for a in same_area[:3]).rstrip(".") + ".")
         if look:
-            reasoning.append(f"Closest graph lookalike: {look[0]['name']} ({look[0]['vertical']}, {inr(look[0]['lifetime_revenue'])} lifetime, "
-                             f"top category {look[0]['categories'][0]['category'] if look[0]['categories'] else 'n/a'}).")
+            reasoning.append(f"Most like {look[0]['name']} ({look[0]['vertical']}), who bought {inr(look[0]['lifetime_revenue'])} so far"
+                             + (f", mostly {look[0]['categories'][0]['category']}." if look[0]["categories"] else "."))
         if kw:
-            reasoning.append("Public text mentions " + ", ".join(kw[:5]) + " — direct overlap with the Think Robotics catalog.")
+            reasoning.append("The text mentions " + ", ".join(kw[:5]) + ", which fits our products.")
         score = round(fit + trig + hub + budget)
         leads.append({
-            "lead_id": f"LEAD-P-{p['account_id']}", "type": "Net-New Prospect", "account_id": p["account_id"],
+            "lead_id": f"LEAD-P-{p['account_id']}", "type": "New company", "account_id": p["account_id"],
             "name": p["name"], "vertical": p["vertical"], "region": p["region"], "city": p["city"], "area": p["area"], "pin": p["pin"],
             "domain": p["domain"], "score": score,
             "breakdown": [
-                {"factor": "Hardware/Vertical Fit", "score": round(fit, 1), "max": 30},
-                {"factor": "Public Trigger Recency & Strength", "score": round(trig, 1), "max": 30},
-                {"factor": "Hub/Corridor Graph Proximity", "score": round(hub, 1), "max": 20},
-                {"factor": "Estimated Budget Capacity", "score": round(budget, 1), "max": 20},
+                {"factor": "Fits what we sell", "score": round(fit, 1), "max": 30},
+                {"factor": "Strong and recent reason", "score": round(trig, 1), "max": 30},
+                {"factor": "Customers nearby", "score": round(hub, 1), "max": 20},
+                {"factor": "Likely budget", "score": round(budget, 1), "max": 20},
             ],
             "budget_note": b_note, "reasoning": reasoning, "recommended_bundle": bundle,
             "lookalikes": [{"account_id": a["account_id"], "name": a["name"]} for a in look],
@@ -593,28 +639,28 @@ def discover_leads(state: State) -> dict[str, Any]:
             if not sku:
                 continue
             top_users = sorted(users, key=lambda u: -u["lifetime_revenue"])[:3]
-            reasoning = [f"{len(users)}/{len(peers)} {a['vertical']} peers buy {cat}; {a['name']} has never ordered it.",
-                         "Lookalikes: " + ", ".join(u["name"] for u in top_users) + "."]
+            reasoning = [f"{len(users)} of {len(peers)} other {a['vertical']} customers buy {cat}. {a['name']} never has.",
+                         "They include " + ", ".join(u["name"] for u in top_users).rstrip(".") + "."]
             if corridor:
-                reasoning.append(f"{len(corridor)} same-corridor peer(s) in {a['region']}.")
+                reasoning.append(f"{len(corridor)} of the same kind in {a['region']}.")
             if branch_gap:
-                reasoning.append("Sister GSTIN branches in " + ", ".join(b["state_name"] for b in branch_gap) + " can be seeded in parallel.")
+                reasoning.append("They also have GSTIN branches in " + ", ".join(b["state_name"] for b in branch_gap) + ".")
             ev = [s["evidence"][0] for s in a["skus"][:2]] + [p["ev"] for p in recent[:1]]
             ev += [next(s["evidence"][0] for s in u["skus"] if CATALOG[s["sku"]]["category"] == cat) for u in top_users[:2]]
             ws.append({
-                "lead_id": f"LEAD-W-{a['account_id']}-{re.sub(r'[^A-Z]', '', cat.upper())[:6]}", "type": "Expansion Whitespace",
+                "lead_id": f"LEAD-W-{a['account_id']}-{re.sub(r'[^A-Z]', '', cat.upper())[:6]}", "type": "Could buy more",
                 "account_id": a["account_id"], "name": a["name"], "vertical": a["vertical"], "region": a["region"],
                 "city": a["city"], "area": a["area"], "pin": a["pin"], "domain": a["domain"],
                 "score": round(fit + trig + hub + budget), "category": cat,
                 "breakdown": [
-                    {"factor": "Hardware/Vertical Fit", "score": fit, "max": 30},
-                    {"factor": "Public Trigger Recency & Strength", "score": trig, "max": 30},
-                    {"factor": "Hub/Corridor Graph Proximity", "score": hub, "max": 20},
-                    {"factor": "Estimated Budget Capacity", "score": budget, "max": 20},
+                    {"factor": "Fits what we sell", "score": fit, "max": 30},
+                    {"factor": "Strong and recent reason", "score": trig, "max": 30},
+                    {"factor": "Customers nearby", "score": hub, "max": 20},
+                    {"factor": "Likely budget", "score": budget, "max": 20},
                 ],
-                "budget_note": f"Lifetime spend {inr(a['lifetime_revenue'])}", "reasoning": reasoning,
+                "budget_note": f"Has bought {inr(a['lifetime_revenue'])} so far", "reasoning": reasoning,
                 "recommended_bundle": [sku_card(sku)], "lookalikes": [{"account_id": u["account_id"], "name": u["name"]} for u in top_users],
-                "evidence": list(dict.fromkeys(ev)), "triggers": recent, "est_value": round(CATALOG[sku]["price"] * (3 if CATALOG[sku]["price"] < 100000 else 1), 2),
+                "evidence": list(dict.fromkeys(ev)), "triggers": recent, "est_value": round(list_price(sku) * (3 if list_price(sku) < 100000 else 1), 2),
                 "promotable": False,
             })
     ws.sort(key=lambda l: -l["score"])
@@ -644,23 +690,22 @@ def outreach_brief(state: State, lead_id: str) -> dict[str, Any] | None:
         return None
     trig = lead["triggers"][0] if lead["triggers"] else None
     bundle = ", ".join(b["name"] for b in lead["recommended_bundle"])
-    subject = (f"{lead['name']}: congrats on the {trig['kind'].lower()} — scaling your {lead['vertical']} stack"
-               if trig else f"{lead['name']}: {lead.get('category', lead['vertical'])} for your {lead['region']} programme")
+    news = trig if trig and trig["kind"] not in ("List", "Enquiry") else None
+    subject = (f"{lead['name']}: congratulations on the {news['kind'].lower()}" if news else f"{lead['name']}: {lead.get('category') or 'robotics and edge AI hardware'} for your team")
     lines = [f"**Subject:** {subject}", "", f"Hi {lead['name'].split(' ')[0]} team,", ""]
-    if trig:
-        lines.append(f"Saw \"{trig['title']}\" ({trig['date']}) [{trig['ev']}] — congratulations.")
-    for r in lead["reasoning"][:2]:
-        lines.append(r)
-    lines += ["", f"Teams like yours typically pair this stage with **{bundle}**. As an authorised NVIDIA partner with PCB, 3D-printing "
-              f"and Build Box services under one roof, Think Robotics can ship a pilot bundle (~{inr(lead['est_value'])}) to "
-              f"{lead.get('area') or lead.get('city')} within a week.", "",
-              "Open to a 20-minute technical call this week?", "", "— Think Robotics B2B Desk", "",
+    if news:
+        lines.append(f"Saw \"{news['title']}\" ({news['date']}). Congratulations.")
+    # The reasons stay with us: they name other customers and what they spend.
+    lines += ["", f"Teams like yours typically pair this stage with **{bundle}**. Think Robotics can supply the hardware along with PCB, "
+              f"3D-printing and Build Box services, so you deal with one supplier. A pilot bundle would be about "
+              f"{inr(lead['est_value'])}; we will confirm stock and the delivery date for {lead.get('area') or lead.get('city')} in the quote.", "",
+              "Open to a 20-minute technical call this week?", "", "Think Robotics", "",
               "Evidence: " + " ".join(f"[{e}]" for e in lead["evidence"])]
     return {"lead_id": lead_id, "subject": subject, "markdown": "\n".join(lines), "evidence": lead["evidence"]}
 
 
 # ============================================================================ Command center
-def dashboard(conn: sqlite3.Connection, state: State) -> dict[str, Any]:
+def dashboard(conn: db.Conn, state: State) -> dict[str, Any]:
     active = state.active_accounts()
     sig = next_need_signals(state)
     m = state.metrics

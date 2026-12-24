@@ -1,0 +1,36 @@
+# SUTRA: app + PostgreSQL. Copy .env.example to .env and fill it in first.
+# Redis is not used: background work runs in the app process, and PostgreSQL
+# advisory locks keep pipeline runs and audit writes single-flight across workers.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sutra}
+      POSTGRES_USER: ${POSTGRES_USER:-sutra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sutra}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-sutra}
+    ports:
+      - "${SUTRA_PORT:-8000}:8000"
+    volumes:
+      - appdata:/app/data
+
+volumes:
+  pgdata:
+  appdata:

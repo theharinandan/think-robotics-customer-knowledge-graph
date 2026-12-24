@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
-import { AlertOctagon, ClipboardCopy, Download, FileText, Mail, Network, Phone, Printer, Search, Sparkles, Wand2 } from 'lucide-react'
+import { AlertOctagon, ClipboardCopy, Download, FileText, Mail, Network, Pencil, Phone, Printer, Search, Sparkles, Undo2, UserRound, Wand2 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { api, useApi, type Brief, type PrepItem } from '../lib/api'
+import { api, bumpData, del, downloadFrom, post, useApi, type Brief, type PrepItem } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { daysAgo, downloadText, fmtDate, inr, inrAxis } from '../lib/format'
 import { Link, useRouter } from '../lib/router'
 import { useUi } from '../lib/ui-store'
 import {
-  Badge, Card, CHART_GRID, CHART_INK, Empty, ErrorBox, EvList, GstinPill, HealthRing, HonestyBadge, Loading, PageHeader,
+  Badge, Card, CHART_GRID, CHART_INK, ConfirmDialog, Empty, ErrorBox, EvList, GstinPill, HealthRing, HonestyBadge, Loading, Modal, OriginBadge, PageHeader,
   ScoreBar, SeverityBadge, SourceTag, UrgencyBadge, cx,
 } from '../components/ui'
 
@@ -19,7 +20,7 @@ function Picker() {
   if (error) return <ErrorBox error={error} />
   return (
     <div>
-      <PageHeader eyebrow="Workflow 1" title="Account Briefs" subtitle="Pick a golden account for an evidence-cited meeting brief: trust strip, spend timeline, support friction, stakeholders and deterministic meeting prep." />
+      <PageHeader title="Accounts" subtitle="Pick a customer to see everything known about them, with the source of each fact." />
       <Card bodyClass="p-0">
         <div className="flex items-center gap-2 border-b border-hairline px-4 py-2.5 dark:border-slate-800"><Search className="h-4 w-4 text-slate-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, vertical, hub…" className="h-8 flex-1 bg-transparent text-[13px] outline-none" /><span className="num text-[12px] text-slate-400">{rows.length}</span></div>
         {!data ? <div className="px-4"><Loading /></div> : (
@@ -58,11 +59,71 @@ function PrepList({ items, numbered }: { items: PrepItem[]; numbered?: boolean }
   )
 }
 
+const EDITABLE: { field: string; label: string }[] = [
+  { field: 'name', label: 'Display name' }, { field: 'legal_name', label: 'Legal name' }, { field: 'vertical', label: 'Vertical' },
+  { field: 'city', label: 'City' }, { field: 'area', label: 'Area / hub' }, { field: 'pin', label: 'PIN code' }, { field: 'state_code', label: 'State code' },
+  { field: 'phone', label: 'Primary phone' }, { field: 'website', label: 'Website' }, { field: 'domain', label: 'Corporate e-mail domain' },
+]
+
+function CorrectionModal({ accountId, open, onClose }: { accountId: number; open: boolean; onClose: () => void }) {
+  const { toast } = useUi()
+  const [field, setField] = useState('legal_name')
+  const [value, setValue] = useState('')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try { await post(`/api/accounts/${accountId}/overrides`, { field, value: value.trim() || null, reason: reason.trim() }); toast('Correction saved; source records are unchanged'); bumpData(); onClose(); setValue(''); setReason('') }
+    catch (e) { toast((e as Error).message, 'err') } finally { setBusy(false) }
+  }
+  return (
+    <Modal open={open} title="Correct a golden-record field" onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || reason.trim().length < 3} onClick={save}>Save correction</button></>}>
+      <div className="space-y-3">
+        <p className="text-[12.5px] text-slate-500">A correction wins over every source for this field. The source records are not edited, the previous value is kept in the lineage, and the change can be revoked.</p>
+        <label className="block"><span className="mb-1 block text-[12px] text-slate-500">Field</span>
+          <select className="input" value={field} onChange={(e) => setField(e.target.value)}>{EDITABLE.map((f) => <option key={f.field} value={f.field}>{f.label}</option>)}</select></label>
+        <label className="block"><span className="mb-1 block text-[12px] text-slate-500">Correct value</span><input className="input" value={value} maxLength={500} onChange={(e) => setValue(e.target.value)} /></label>
+        <label className="block"><span className="mb-1 block text-[12px] text-slate-500">Reason (kept in the audit log)</span><textarea className="input min-h-[64px]" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+      </div>
+    </Modal>
+  )
+}
+
+function SpendChart({ data }: { data: Brief }) {
+  const [grain, setGrain] = useState<'quarter' | 'month' | 'year'>('quarter')
+  const series = grain === 'quarter' ? data.quarterly_spend.map((q) => ({ k: q.quarter, amount: q.amount }))
+    : grain === 'month' ? (data.monthly_spend ?? []).map((m) => ({ k: m.month, amount: m.amount }))
+    : (data.yearly_spend ?? []).map((y) => ({ k: y.year, amount: y.amount }))
+  return (
+    <>
+      <div className="mb-2 flex justify-end gap-1">{(['month', 'quarter', 'year'] as const).map((g) => (
+        <button key={g} onClick={() => setGrain(g)} className={cx('rounded-full border px-2 py-0.5 text-[11.5px]', grain === g ? 'border-ink bg-ink text-white dark:border-blue-600 dark:bg-blue-600' : 'border-hairline text-slate-500 dark:border-slate-700')}>{g === 'month' ? 'Monthly' : g === 'quarter' ? 'Quarterly' : 'Yearly'}</button>
+      ))}</div>
+      <div className="h-[220px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={series} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+            <defs><linearGradient id="spend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1D4ED8" stopOpacity={0.25} /><stop offset="100%" stopColor="#1D4ED8" stopOpacity={0} /></linearGradient></defs>
+            <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
+            <XAxis dataKey="k" tick={{ fontSize: 11, fill: CHART_INK }} axisLine={false} tickLine={false} />
+            <YAxis yAxisId="spend" tickFormatter={inrAxis} tick={{ fontSize: 11, fill: CHART_INK }} axisLine={false} tickLine={false} width={46} />
+            <Tooltip formatter={(v) => [inr(Number(v)), 'Spend']} contentStyle={{ borderRadius: 8, border: '1px solid #E2E8F0', fontSize: 12 }} />
+            <Area yAxisId="spend" type="monotone" dataKey="amount" stroke="#1D4ED8" strokeWidth={2} fill="url(#spend)" />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </>
+  )
+}
+
 function Detail({ id }: { id: number }) {
   const { data, error, loading, setData } = useApi<Brief>(`/api/briefs/${id}`)
   const { toast, openDrawer } = useUi()
   const { navigate } = useRouter()
   const [enhancing, setEnhancing] = useState(false)
+  const [correcting, setCorrecting] = useState(false)
+  const [revoking, setRevoking] = useState<number | null>(null)
+  const { can } = useAuth()
   if (error) return <ErrorBox error={error} />
   if (loading && !data) return <Loading label="Composing account brief" />
   if (!data) return null
@@ -75,6 +136,13 @@ function Detail({ id }: { id: number }) {
     setEnhancing(true)
     try { const r = await api<Brief>(`/api/briefs/${id}?enhance=true`); setData(r); toast(r.llm.result ? `Enhanced via ${r.llm.result.provider}` : 'LLM unavailable — deterministic brief kept', r.llm.result ? 'ok' : 'warn') } finally { setEnhancing(false) }
   }
+  const revoke = async (reason: string) => {
+    try { await del(`/api/accounts/${a.account_id}/overrides/${revoking}`, { reason }); toast('Correction revoked; survivorship rules apply again'); bumpData() }
+    catch (e) { toast((e as Error).message, 'err'); throw e }
+  }
+  const bundle = async () => {
+    try { await downloadFrom(`/api/briefs/${a.account_id}/bundle`, `account-${a.account_id}-evidence.json`) } catch (e) { toast((e as Error).message, 'err') }
+  }
   const lineageField = (f: string, label: string, value: string | null | undefined) => (
     <button onClick={() => data.lineage[f] && openDrawer({ kind: 'lineage', accountId: a.account_id, field: f })} className="group text-left" title="Open survivorship lineage">
       <div className="eyebrow">{label}</div>
@@ -83,7 +151,7 @@ function Detail({ id }: { id: number }) {
   )
   return (
     <div>
-      <div className="no-print mb-3 flex items-center gap-2 text-[12.5px] text-slate-500"><Link to="/briefs" className="hover:text-cobalt">Account Briefs</Link><span>/</span><span className="text-ink dark:text-slate-200">{a.name}</span></div>
+      <div className="no-print mb-3 flex items-center gap-2 text-[12.5px] text-slate-500"><Link to="/briefs" className="hover:text-cobalt">Accounts</Link><span>/</span><span className="text-ink dark:text-slate-200">{a.name}</span></div>
 
       {/* Header & trust strip */}
       <section className="card p-5">
@@ -95,8 +163,10 @@ function Detail({ id }: { id: number }) {
               <Badge tone="cobalt">{a.vertical}</Badge>
               {a.entity_type && <Badge tone="violet">{a.entity_type}</Badge>}
               {a.promoted && <Badge tone="teal">Promoted lead</Badge>}
+              {(data.data_origin ?? []).map((o) => <OriginBadge key={o} origin={o} />)}
             </div>
             <div className="mt-1 text-[13px] text-slate-500">{a.legal_name} · {a.area}, {a.city} <span className="num">{a.pin}</span> · {a.state_name}</div>
+            {data.assigned_to && data.assigned_to.length > 0 && <div className="mt-1 flex items-center gap-1 text-[12px] text-slate-500"><UserRound className="h-3 w-3" />Owner: {data.assigned_to.map((u) => u.name).join(', ')}</div>}
             <div className="mt-3 flex flex-wrap gap-2">{data.gstin_branches.map((b) => <GstinPill key={b.gstin} gstin={b.gstin} state={`${b.state_name} (${b.state_code})`} />)}</div>
           </div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-right">
@@ -119,11 +189,27 @@ function Detail({ id }: { id: number }) {
           <div className="no-print flex flex-wrap gap-2">
             <button className="btn" onClick={() => navigate(`/graph?account=${a.account_id}`)}><Network className="h-3.5 w-3.5" />Ego-Graph</button>
             <button className="btn" onClick={copy}><ClipboardCopy className="h-3.5 w-3.5" />Copy Markdown</button>
-            <a className="btn" href={`/api/briefs/${a.account_id}/bundle`} download><Download className="h-3.5 w-3.5" />JSON Evidence Bundle</a>
+            {can('accounts:edit') && <button className="btn" onClick={() => setCorrecting(true)}><Pencil className="h-3.5 w-3.5" />Correct a field</button>}
+            {can('data:export') && <button className="btn" onClick={bundle}><Download className="h-3.5 w-3.5" />JSON Evidence Bundle</button>}
             <button className="btn" onClick={() => window.print()}><Printer className="h-3.5 w-3.5" />Print Executive View</button>
           </div>
         </div>
+        {(data.overrides ?? []).length > 0 && (
+          <div className="mt-4 border-t border-hairline pt-3 dark:border-slate-800">
+            <div className="eyebrow mb-1.5">Manual corrections</div>
+            <ul className="space-y-1">{data.overrides!.map((o) => (
+              <li key={o.id} className={cx('flex flex-wrap items-center gap-2 text-[12px]', o.revoked_at && 'opacity-50 line-through')}>
+                <Badge tone="violet">{EDITABLE.find((f) => f.field === o.field)?.label ?? o.field}</Badge>
+                <span>{o.previous_value ?? '—'} → <span className="font-medium">{o.value ?? '(cleared)'}</span></span>
+                <span className="text-slate-500">“{o.reason}” · {o.user_email ?? 'unknown'} · {fmtDate(o.created_at)}</span>
+                {!o.revoked_at && can('accounts:edit') && <button className="ml-auto inline-flex items-center gap-1 text-cobalt no-underline" onClick={() => setRevoking(o.id)}><Undo2 className="h-3 w-3" />Revoke</button>}
+              </li>
+            ))}</ul>
+          </div>
+        )}
       </section>
+      <CorrectionModal accountId={a.account_id} open={correcting} onClose={() => setCorrecting(false)} />
+      <ConfirmDialog open={revoking !== null} title="Revoke this correction?" needReason confirmLabel="Revoke" body="The field goes back to the value chosen by the survivorship rules." onConfirm={revoke} onClose={() => setRevoking(null)} />
 
       {/* Friction banner */}
       {data.support_alerts.length > 0 && (
@@ -139,19 +225,8 @@ function Detail({ id }: { id: number }) {
       )}
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[1.5fr_1fr]">
-        <Card title="Commercial Footprint & Spend Timeline" eyebrow="Quarterly ERP GST invoice spend (₹)">
-          <div className="h-[220px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.quarterly_spend} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-                <defs><linearGradient id="spend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1D4ED8" stopOpacity={0.25} /><stop offset="100%" stopColor="#1D4ED8" stopOpacity={0} /></linearGradient></defs>
-                <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
-                <XAxis dataKey="quarter" tick={{ fontSize: 11, fill: CHART_INK }} axisLine={false} tickLine={false} />
-                <YAxis yAxisId="spend" tickFormatter={inrAxis} tick={{ fontSize: 11, fill: CHART_INK }} axisLine={false} tickLine={false} width={46} />
-                <Tooltip formatter={(v) => [inr(Number(v)), 'Spend']} contentStyle={{ borderRadius: 8, border: '1px solid #E2E8F0', fontSize: 12 }} />
-                <Area yAxisId="spend" type="monotone" dataKey="amount" stroke="#1D4ED8" strokeWidth={2} fill="url(#spend)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+        <Card title="Commercial Footprint & Spend Timeline" eyebrow="ERP GST invoice spend (₹)">
+          <SpendChart data={data} />
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <div>
               <div className="eyebrow mb-2">Top Think Robotics categories</div>
@@ -216,7 +291,7 @@ function Detail({ id }: { id: number }) {
       </Card>
 
       {data.signals.length > 0 && (
-        <Card className="mt-4" title="Next-Need Signals for this account" eyebrow="Workflow 4" bodyClass="p-0">
+        <Card className="mt-4" title="What they may need next" bodyClass="p-0">
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">{data.signals.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <Badge tone="cobalt">{s.title}</Badge>{s.gate && <Badge tone="alert">{s.gate}</Badge>}

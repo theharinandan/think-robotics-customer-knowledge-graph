@@ -34,7 +34,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [dark, setDark] = useState(() => readPref('kg-dark', false))
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [walkthrough, setWalkthroughState] = useState(() => readPref('kg-walkthrough', true))
+  const [walkthrough, setWalkthroughState] = useState(() => readPref('kg-walkthrough', false))
   const [toasts, setToasts] = useState<Toast[]>([])
 
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); writePref('kg-dark', dark) }, [dark])

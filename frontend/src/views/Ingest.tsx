@@ -60,7 +60,7 @@ export default function Ingest() {
 
   return (
     <div>
-      <PageHeader eyebrow="Live demo" title="Live Ingestion Sandbox" subtitle="Push raw records through the full pipeline: GSTIN validation → blocking & scoring → guardrails → clustering → survivorship → graph mutation → signal firing. Use Reset in the top bar to restore the baseline." />
+      <PageHeader title="Live data test" subtitle="Add a new record and watch it get checked, matched to a customer and added to the graph. An administrator can undo everything with Reset demo in the top bar." />
       <div className="grid gap-3 md:grid-cols-3">
         {presets.error && <ErrorBox error={presets.error} />}
         {(presets.data?.presets ?? []).map((p, i) => {

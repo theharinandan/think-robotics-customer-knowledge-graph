@@ -4,7 +4,7 @@ import {
   type Edge, type Node, type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { BadgeCheck, Building2, Crosshair, Cpu, LifeBuoy, MapPin, Radio, Sparkles, User } from 'lucide-react'
+import { BadgeCheck, Building2, Crosshair, Cpu, LifeBuoy, MapPin, Globe, Radio, Sparkles, User } from 'lucide-react'
 import { useApi, type GraphNodeData, type GraphPayload } from '../lib/api'
 import { inr } from '../lib/format'
 import { useRouter } from '../lib/router'
@@ -18,6 +18,7 @@ const TYPE_STYLE: Record<string, { border: string; chip: string; label: string; 
   HARDWARE_CATEGORY: { border: 'border-l-[#0F172A]', chip: 'bg-slate-100 text-slate-700', label: 'Hardware Category', icon: Cpu, mini: '#334155' },
   SUPPORT_TICKET: { border: 'border-l-[#DC2626]', chip: 'bg-red-50 text-red-700', label: 'Support Ticket', icon: LifeBuoy, mini: '#DC2626' },
   PUBLIC_SIGNAL: { border: 'border-l-[#0D9488]', chip: 'bg-teal-50 text-teal-700', label: 'Public Signal', icon: Radio, mini: '#0D9488' },
+  WEB_VISIT: { border: 'border-l-[#7C3AED]', chip: 'bg-violet-50 text-violet-700', label: 'Website Visit', icon: Globe, mini: '#7C3AED' },
   NEXT_NEED: { border: 'border-l-[#D97706]', chip: 'bg-amber-50 text-amber-800', label: 'Next Need', icon: Sparkles, mini: '#D97706' },
   HUB: { border: 'border-l-[#475569]', chip: 'bg-slate-100 text-slate-700', label: 'Regional Hub', icon: MapPin, mini: '#94A3B8' },
 }
@@ -105,8 +106,8 @@ export default function KnowledgeGraph() {
 
   return (
     <div>
-      <PageHeader eyebrow="NetworkX → @xyflow/react v12" title="Knowledge Graph"
-        subtitle={ov.data ? <>Live graph of <span className="num">{ov.data.total_nodes}</span> nodes and <span className="num">{ov.data.total_edges}</span> typed edges. Click any node or edge for provenance; double-click an account to open its ego-graph.</> : 'Loading graph…'}
+      <PageHeader title="Knowledge graph"
+        subtitle={ov.data ? <>Live graph of <span className="num">{ov.data.total_nodes}</span> nodes and <span className="num">{ov.data.total_edges}</span> links. Click anything to see where it came from. Double-click a customer to see only its own graph.</> : 'Loading graph…'}
         action={
           <div className="flex rounded-lg border border-hairline bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
             <button onClick={() => navigate('/graph')} className={cx('rounded-md px-3 py-1 text-[12.5px] font-medium', view === 'territory' ? 'bg-ink text-white dark:bg-blue-600' : 'text-slate-600')}>Territory Hub Clusters</button>

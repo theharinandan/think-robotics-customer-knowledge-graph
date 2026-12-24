@@ -10,7 +10,7 @@ import networkx as nx
 from .pipeline import State
 from .workflows import account_signals, inr
 
-TYPE_ORDER = ["GSTIN_BRANCH", "CONTACT", "HARDWARE_CATEGORY", "SUPPORT_TICKET", "PUBLIC_SIGNAL", "NEXT_NEED"]
+TYPE_ORDER = ["GSTIN_BRANCH", "CONTACT", "HARDWARE_CATEGORY", "SUPPORT_TICKET", "PUBLIC_SIGNAL", "WEB_VISIT", "NEXT_NEED"]
 REGIONS = ["Bengaluru", "Pune", "Hyderabad", "Chennai", "NCR", "Other"]
 
 
@@ -49,6 +49,10 @@ def build_graph(state: State) -> nx.MultiDiGraph:
             nid = f"signal:{p['record_id']}"
             g.add_node(nid, type="PUBLIC_SIGNAL", label=p["kind"], sub=p["title"], evidence=[p["ev"]])
             g.add_edge(aid, nid, rel="HAS_TRIGGER")
+        for v in state.visits(acc["account_id"])[:2]:
+            nid = f"visit:{v['session_id']}"
+            g.add_node(nid, type="WEB_VISIT", label="Website visit", sub=f"{v['started_at'][:10]} · {', '.join(i['sku'] for i in v['items'][:2])}", evidence=[])
+            g.add_edge(aid, nid, rel="BROWSED", label=f"Browsed ({v['confidence']:.0%} sure)")
         for s in account_signals(acc):
             nid = f"need:{s['id']}"
             g.add_node(nid, type="NEXT_NEED", label=s["title"], sub=f"{inr(s['est_value'])} · {s['urgency']}",
