@@ -1,34 +1,16 @@
-"""Verification suite: GSTIN engine, dataset invariants, entity resolution ground truth,
+"""Verification suite (v1, preserved): GSTIN engine, dataset invariants, entity resolution ground truth,
 FTS5 safety, the four workflow APIs and live ingestion / governance roundtrips."""
 from __future__ import annotations
 
-import os
-import sqlite3
-import tempfile
-from pathlib import Path
-
 import pytest
 
-_TMP = tempfile.mkdtemp(prefix="kg_test_")
-os.environ["KG_DB_PATH"] = str(Path(_TMP) / "test.db")
-
-from fastapi.testclient import TestClient  # noqa: E402
-
-from backend import database as db  # noqa: E402
-from backend.entity_resolution import evaluate, name_similarity, normalize_phone, resolve  # noqa: E402
-from backend.gstin_utils import (HONESTY_BADGE, corrupt_gstin, decode_pan_status, gstin_check_digit,  # noqa: E402
+from backend import database as db
+from backend.entity_resolution import evaluate, name_similarity, normalize_phone, resolve
+from backend.gstin_utils import (HONESTY_BADGE, corrupt_gstin, decode_pan_status, gstin_check_digit,
                                  is_valid_gstin, make_gstin, validate_gstin)
-from backend.main import app  # noqa: E402
-from backend.seed_data import generate  # noqa: E402
+from backend.seed_data import generate
 
 FIXTURES = ["27AAPFU0939F1ZV", "27AAACR5055K1Z7", "07AAGCM2868D1ZG", "33AAACC1206D1ZN", "37AAACI1681G2ZN", "35AAACI1681G1ZS"]
-
-
-@pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as c:
-        c.post("/api/admin/reset")
-        yield c
 
 
 @pytest.fixture(scope="module")
@@ -184,7 +166,10 @@ def test_fts5_hyphen_sku_matches(client):
         assert db.fts_search(conn, "6-DOF")
     finally:
         conn.close()
-    with pytest.raises(sqlite3.OperationalError):
+    if db.is_postgres():
+        return  # the raw-FTS5 syntax check below is SQLite-specific
+    from sqlalchemy.exc import OperationalError
+    with pytest.raises(OperationalError):
         c2 = db.connect()
         try:
             c2.execute("SELECT * FROM accounts_fts WHERE accounts_fts MATCH ?", ("ESP32-S3 NEAR(",)).fetchall()

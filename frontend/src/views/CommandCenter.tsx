@@ -2,9 +2,11 @@ import type { ReactNode } from 'react'
 import { ArrowRight, BadgeCheck, Briefcase, Database, FlaskConical, IndianRupee, Map, Network, ShieldAlert, ShieldCheck, Target, Zap } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApi, type Signal } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { fmtDate } from '../lib/format'
 import { inr, inrAxis, pct } from '../lib/format'
 import { Link } from '../lib/router'
-import { Badge, Card, CHART_GRID, CHART_INK, ErrorBox, EvList, Kpi, Loading, PageHeader, ScoreBar, UrgencyBadge } from '../components/ui'
+import { Badge, Card, CHART_GRID, CHART_INK, ErrorBox, EvList, Kpi, Loading, OriginBadge, PageHeader, ScoreBar, UrgencyBadge } from '../components/ui'
 
 interface Dash {
   kpis: { accounts: number; prospects: number; lifetime_revenue: number; open_pipeline: number; raw_records: number; gstin_branches: number; open_critical: number; signals: number }
@@ -12,6 +14,8 @@ interface Dash {
   priority_signals: Signal[]
   hub_revenue: { region: string; revenue: number; accounts: number }[]
   vertical_revenue: { vertical: string; revenue: number }[]
+  ingestion?: { batches: { id: number; source: string; channel: string; filename: string | null; status: string; accepted: number; rejected: number; created_at: string }[]; webhook_failures: number; origins: Record<string, number> }
+  data_quality?: { invalid_gstins: number; pending_review: number; unresolved_fragments: number; conflicting_fields: number }
   quick_launch: { top_account: { account_id: number; name: string } | null; multi_state_account: { account_id: number; name: string; branches: number } | null; territory_example: string }
 }
 
@@ -27,6 +31,7 @@ function QuickCard({ to, icon, title, text }: { to: string; icon: ReactNode; tit
 
 export default function CommandCenter() {
   const { data, error, loading } = useApi<Dash>('/api/dashboard')
+  const { can } = useAuth()
   if (error) return <ErrorBox error={error} />
   if (loading && !data) return <Loading />
   if (!data) return null
@@ -35,7 +40,12 @@ export default function CommandCenter() {
   return (
     <div>
       <PageHeader eyebrow="Precision Robotics Intelligence Studio" title="Command Center"
-        subtitle={<>One trusted customer graph for Think Robotics — <span className="num">{kpis.raw_records}</span> fragmented records from 5 source systems resolved into <span className="num">{kpis.accounts}</span> golden accounts with field-level provenance.</>} />
+        subtitle={<>One trusted customer graph for Think Robotics: <span className="num">{kpis.raw_records}</span> source records resolved into <span className="num">{kpis.accounts}</span> golden accounts with field-level provenance.</>} />
+      {data.ingestion && Object.keys(data.ingestion.origins).every((o) => o === 'synthetic') && (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          Every record shown is synthetic demonstration data. Revenue, invoices and customers here are not real Think Robotics business facts. Import real files or connect a source to replace them.
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Golden Accounts" value={kpis.accounts} hint={<><span className="num">{kpis.prospects}</span> net-new prospects</>} icon={<Database className="h-4 w-4" />} />
@@ -112,16 +122,43 @@ export default function CommandCenter() {
         </Card>
       </div>
 
+      {data.ingestion && data.data_quality && (
+        <div className="mt-4 grid gap-4 xl:grid-cols-2">
+          <Card title="Data sources" eyebrow="Where the records came from" action={can('records:import') && <Link to="/imports" className="text-[12px] text-cobalt">Import history →</Link>}>
+            <div className="flex flex-wrap gap-2">{Object.entries(data.ingestion.origins).map(([o, n]) => <span key={o} className="inline-flex items-center gap-1.5"><OriginBadge origin={o} /><span className="num text-[12.5px]">{n}</span></span>)}</div>
+            {data.ingestion.webhook_failures > 0 && <div className="mt-2 text-[12px] text-alert">{data.ingestion.webhook_failures} webhook events failed processing. Check Integrations.</div>}
+            {data.ingestion.batches.length > 0 && (
+              <ul className="mt-3 divide-y divide-slate-100 text-[12px] dark:divide-slate-800">{data.ingestion.batches.map((b) => (
+                <li key={b.id} className="flex flex-wrap items-center gap-2 py-1.5">
+                  <span className="num text-slate-400">#{b.id}</span><Badge>{b.channel}</Badge><span className="min-w-0 flex-1 truncate">{b.filename ?? b.source}</span>
+                  <Badge tone={b.status === 'committed' ? 'verified' : b.status === 'rolled_back' ? 'slate' : 'review'}>{b.status.replace('_', ' ')}</Badge>
+                  <span className="num text-slate-500">{b.accepted} ok{b.rejected ? ` · ${b.rejected} rejected` : ''}</span><span className="num text-slate-400">{fmtDate(b.created_at)}</span>
+                </li>
+              ))}</ul>
+            )}
+            {data.ingestion.batches.length === 0 && <p className="mt-3 text-[12px] text-slate-500">No files, connectors or webhooks have delivered data yet.</p>}
+          </Card>
+          <Card title="Data quality" eyebrow="Needs attention">
+            <div className="grid grid-cols-2 gap-3">
+              <Link to="/resolution" className="rounded-lg border border-hairline p-3 hover:border-blue-200 dark:border-slate-800"><div className="eyebrow">Pairs awaiting review</div><div className="num mt-1 text-[20px] font-semibold text-review">{data.data_quality.pending_review}</div></Link>
+              <Link to="/resolution" className="rounded-lg border border-hairline p-3 hover:border-blue-200 dark:border-slate-800"><div className="eyebrow">Quarantined GSTINs</div><div className="num mt-1 text-[20px] font-semibold text-alert">{data.data_quality.invalid_gstins}</div></Link>
+              <div className="rounded-lg border border-hairline p-3 dark:border-slate-800"><div className="eyebrow">Fields where sources disagree</div><div className="num mt-1 text-[20px] font-semibold">{data.data_quality.conflicting_fields}</div></div>
+              <div className="rounded-lg border border-hairline p-3 dark:border-slate-800"><div className="eyebrow">Unlinked fragments</div><div className="num mt-1 text-[20px] font-semibold">{data.data_quality.unresolved_fragments}</div></div>
+            </div>
+          </Card>
+        </div>
+      )}
+
       <div className="mt-6">
-        <div className="eyebrow mb-2">90-second judge quick-launch</div>
+        <div className="eyebrow mb-2">Quick launch</div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           {q.multi_state_account && <QuickCard to={`/briefs/${q.multi_state_account.account_id}`} icon={<Briefcase className="h-4 w-4" />} title={`Brief: ${q.multi_state_account.name}`} text={`${q.multi_state_account.branches} state GSTIN branches resolved under one PAN, with support friction surfaced before upsell.`} />}
           {q.top_account && <QuickCard to={`/graph?account=${q.top_account.account_id}`} icon={<Network className="h-4 w-4" />} title="Explore the Ego-Graph" text="Branches, contacts, categories, tickets, public triggers and Next-Need nodes in one interactive canvas." />}
-          <QuickCard to={`/territory?q=${encodeURIComponent(q.territory_example)}`} icon={<Map className="h-4 w-4" />} title="Run a Territory Query" text={`“${q.territory_example}” → editable facet pills over SQLite FTS5.`} />
-          <QuickCard to="/ingest" icon={<FlaskConical className="h-4 w-4" />} title="Live Ingestion Sandbox" text="Push new records and watch validation, resolution, graph mutation and signal firing live." />
+          <QuickCard to={`/territory?q=${encodeURIComponent(q.territory_example)}`} icon={<Map className="h-4 w-4" />} title="Run a Territory Query" text={`“${q.territory_example}” becomes editable filters over full-text search.`} />
+          {can('records:import') && <QuickCard to="/ingest" icon={<FlaskConical className="h-4 w-4" />} title="Live Ingestion Sandbox" text="Push new records and watch validation, resolution, graph mutation and signal firing live." />}
         </div>
       </div>
-      <div className="mt-4 flex items-center gap-2 text-[12px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5 text-verified" />Auto-merged pairs: <span className="num">{trust.auto_merged_pairs}</span> · thresholds: auto ≥ 0.72, review 0.55–0.72, weak-bridge prune &lt; 0.85</div>
+      <div className="mt-4 flex items-center gap-2 text-[12px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5 text-verified" />Auto-merged pairs: <span className="num">{trust.auto_merged_pairs}</span> · thresholds are calibrated in System Settings</div>
     </div>
   )
 }

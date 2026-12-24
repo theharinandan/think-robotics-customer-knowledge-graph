@@ -26,3 +26,8 @@ data/*.db-*
 Thumbs.db
 .vscode/
 .idea/
+
+# SUTRA runtime files
+data/initial-admin-password.txt
+data/*.legacy.db*
+backups/

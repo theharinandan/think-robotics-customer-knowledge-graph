@@ -58,6 +58,13 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
                 for e, v in cands[1:]
             ],
         }
+        norm = lambda x: str(x).strip().lower()  # noqa: E731
+        agree = sum(1 for _, v in cands if norm(v) == norm(val))
+        disagree = [v for _, v in cands if norm(v) != norm(val)]
+        lineage[key]["conflict"] = bool(disagree)
+        lineage[key]["distinct_values"] = len({norm(v) for _, v in cands})
+        # Field confidence: trust of the winning source, scaled by how many sources agree with it.
+        lineage[key]["confidence"] = round(min(1.0, 0.5 + 0.1 * trust.get(win["source"], 0)) * (agree / len(cands)) ** 0.5, 2)
 
     # display name: the non-uppercase spelling that normalizes to the golden legal name
     legal = golden.get("legal_name") or (records[0].get("name") if records else "")
@@ -92,6 +99,7 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
         lineage["pan"] = {"field": "pan", "label": "PAN (embedded in GSTIN)", "golden_value": pan,
                           "winning_source": "ERP_GST_INVOICE", "source_record_id": src["record_ids"][0],
                           "updated_at": None, "trust_rank": 5, "rule": "Derived from checksum-valid GSTIN characters 3-12",
+                          "confidence": 1.0, "conflict": False,
                           "competing_values": []}
     hq_state = golden.get("state_code")
     golden["gstin_branches"] = sorted(branches.values(), key=lambda b: (b["state_code"] != hq_state, b["state_code"]))

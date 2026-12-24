@@ -1,0 +1,31 @@
+# One-click public demo of SUTRA on Render's free tier (synthetic demo data only).
+# Deploy: https://render.com/deploy?repo=https://github.com/harinandan5506-source/think-robotics-customer-knowledge-graph
+# The SQLite demo database lives inside the container and is re-seeded on every restart,
+# so the demo always starts clean. For a real deployment use docker-compose with PostgreSQL.
+services:
+  - type: web
+    name: sutra-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8000"               # the Dockerfile serves on 8000
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"                  # trust Render's proxy so per-visitor rate limits see real client IPs
+      - key: SUTRA_ENV
+        value: development          # demo deployment on SQLite; production mode requires PostgreSQL
+      - key: SUTRA_DEMO_MODE
+        value: "true"
+      - key: SUTRA_AS_OF_DATE
+        value: "2026-12-06"
+      - key: SUTRA_COOKIE_SECURE
+        value: "true"               # Render serves HTTPS
+      - key: SUTRA_BACKGROUND_JOBS
+        value: "false"
+      - key: SUTRA_ADMIN_PASSWORD
+        generateValue: true         # super admin password stays private (see Render > Environment)
+      - key: SUTRA_DEMO_PASSWORD
+        value: SutraDemo2026        # shared login for the five synthetic demo users (judges)

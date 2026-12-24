@@ -1,21 +1,37 @@
+import { lazy, Suspense } from 'react'
 import { RouterProvider, useRouter } from './lib/router'
 import { UiProvider } from './lib/ui-store'
+import { AuthProvider, useAuth } from './lib/auth'
 import { Shell } from './components/Shell'
 import { CommandPalette } from './components/CommandPalette'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
 import CommandCenter from './views/CommandCenter'
-import KnowledgeGraph from './views/KnowledgeGraph'
 import AccountBriefs from './views/AccountBriefs'
 import Territory from './views/Territory'
 import Leads from './views/Leads'
 import Signals from './views/Signals'
 import Resolution from './views/Resolution'
 import Ingest from './views/Ingest'
-import { Empty } from './components/ui'
+import Login, { ChangePassword, ResetPassword } from './views/Login'
+import { Empty, Loading } from './components/ui'
 import { Link } from './lib/router'
+
+// Heavier, less-frequent screens load on demand.
+const KnowledgeGraph = lazy(() => import('./views/KnowledgeGraph'))
+const Imports = lazy(() => import('./views/Imports'))
+const Integrations = lazy(() => import('./views/Integrations'))
+const AuditLog = lazy(() => import('./views/AuditLog'))
+const Users = lazy(() => import('./views/Users'))
+const SystemSettings = lazy(() => import('./views/SystemSettings'))
+
+function Forbidden() {
+  return <Empty>Your role does not include this screen. <Link to="/" className="text-cobalt underline">Back to Command Center</Link></Empty>
+}
 
 function Routes() {
   const { path } = useRouter()
+  const { can } = useAuth()
+  const gate = (perm: string, el: React.ReactNode) => (can(perm) ? el : <Forbidden />)
   if (path === '/' || path === '/index.html') return <CommandCenter />
   if (path.startsWith('/graph')) return <KnowledgeGraph />
   if (path.startsWith('/briefs')) {
@@ -25,20 +41,44 @@ function Routes() {
   if (path.startsWith('/territory')) return <Territory />
   if (path.startsWith('/leads')) return <Leads />
   if (path.startsWith('/signals')) return <Signals />
-  if (path.startsWith('/resolution')) return <Resolution />
-  if (path.startsWith('/ingest')) return <Ingest />
+  if (path.startsWith('/resolution')) return gate('audit:view', <Resolution />)
+  if (path.startsWith('/ingest')) return gate('records:import', <Ingest />)
+  if (path.startsWith('/imports')) return gate('records:import', <Imports />)
+  if (path.startsWith('/integrations')) return gate('connectors:manage', <Integrations />)
+  if (path.startsWith('/audit')) return gate('audit:view', <AuditLog />)
+  if (path.startsWith('/users')) return gate('users:manage', <Users />)
+  if (path.startsWith('/settings')) return gate('system:admin', <SystemSettings />)
+  if (path.startsWith('/account/password')) return <ChangePassword />
   return <Empty>Page not found. <Link to="/" className="text-cobalt underline">Back to Command Center</Link></Empty>
+}
+
+function Gate() {
+  const { me, loading } = useAuth()
+  const { path } = useRouter()
+  if (path.startsWith('/reset-password')) return <ResetPassword />
+  if (loading) return <div className="grid min-h-screen place-items-center"><Loading label="Starting SUTRA" /></div>
+  if (!me) return <Login />
+  if (me.user.must_change_password) return <ChangePassword forced />
+  return (
+    <>
+      <Shell>
+        <Suspense fallback={<Loading label="Loading screen" />}>
+          <Routes />
+        </Suspense>
+      </Shell>
+      <CommandPalette />
+      <EvidenceDrawer />
+    </>
+  )
 }
 
 export default function App() {
   return (
     <RouterProvider>
       <UiProvider>
-        <Shell>
-          <Routes />
-        </Shell>
-        <CommandPalette />
-        <EvidenceDrawer />
+        <AuthProvider>
+          <Gate />
+        </AuthProvider>
       </UiProvider>
     </RouterProvider>
   )

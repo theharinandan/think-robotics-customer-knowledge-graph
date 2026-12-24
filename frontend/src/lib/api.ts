@@ -9,12 +9,15 @@ export interface GstinBranch { gstin: string; state_code: string; state_name: st
 export interface LineageField {
   field: string; label: string; golden_value: string; winning_source: string; source_record_id: string
   updated_at: string | null; trust_rank: number; rule: string
+  confidence?: number; conflict?: boolean; previous_value?: string | null; previous_source?: string | null; override_id?: number
   competing_values: { value: string; source: string; record_id: string; updated_at: string | null; trust_rank: number }[]
 }
 export interface Signal {
   id: string; rule: string; title: string; rationale: string; trigger_evidence: string[]; recommended: SkuCard[]
   est_value: number; urgency: string; confidence: number; account_id: number; account_name: string; region: string
   vertical: string; health: number; gate: string | null; gate_evidence: string[]; gate_detail?: string
+  feedback?: { status: string; note: string | null; at: string; by: string | null; outcome_value: number | null } | null
+  inference?: string
 }
 export interface Invoice { ev: string; record_id: string; invoice_no: string; date: string; amount: number; payment_status: string; gstin: string; branch: string; lines: { sku: string; name: string; qty: number; amount: number }[] }
 export interface Ticket { ev: string; record_id: string; ticket_no: string; date: string; severity: string; status: string; category: string; subject: string; contact?: string }
@@ -38,6 +41,11 @@ export interface Brief {
   meeting_prep: { opening_hook: PrepItem; discovery_questions: PrepItem[]; risk_mitigation: PrepItem[]; cross_sell: PrepItem[] }
   lineage: Record<string, LineageField>; markdown: string; evidence_ids: string[]
   llm: { available: boolean; result: { provider: string; opening_hook: string } | null }
+  data_origin?: string[]
+  overrides?: { id: number; field: string; value: string | null; previous_value: string | null; reason: string; created_at: string; revoked_at?: string | null; user_email: string | null }[]
+  assigned_to?: { id: number; name: string; email: string }[]
+  monthly_spend?: { month: string; amount: number }[]
+  yearly_spend?: { year: string; amount: number }[]
 }
 
 export interface Facet { type: string; value: unknown; label: string }
@@ -56,7 +64,7 @@ export interface Lead {
   lead_id: string; type: string; account_id: number; name: string; vertical: string; region: string; city: string; area: string; pin: string
   domain: string; score: number; breakdown: { factor: string; score: number; max: number }[]; budget_note: string; reasoning: string[]
   recommended_bundle: SkuCard[]; lookalikes: { account_id: number; name: string }[]; evidence: string[]; triggers: PublicSignal[]
-  est_value: number; promotable: boolean; category?: string
+  est_value: number; promotable: boolean; category?: string; fact_status?: string
 }
 
 export interface Metrics {
@@ -69,6 +77,7 @@ export interface Metrics {
   thresholds: { auto_merge: number; review_min: number; bridge_prune_below: number }
   negative_trap_checks: { checked: number; violations: number; by_case: Record<string, { pairs: number; satisfied: number }> }
   pruned_edges?: { rec_a: string; rec_b: string; score: number; reason: string; detail: string }[]
+  er_config?: Record<string, number>; conflict_pairs?: number; evaluation_note?: string
 }
 
 export interface RecSummary { record_id: string; ev: string; source: string; name: string | null; gstin: string | null; email: string | null; phone: string | null; city: string | null; pin: string | null; account_id: number | null; account_name: string | null; account_kind: string | null }
@@ -89,17 +98,57 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
+function readCookie(name: string): string | null {
+  const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`))
+  return m ? decodeURIComponent(m[1]) : null
+}
+
+/** Session expiry bus: the auth layer listens and shows the sign-in screen. */
+const authListeners = new Set<() => void>()
+export function onAuthExpired(fn: () => void) { authListeners.add(fn); return () => { authListeners.delete(fn) } }
+
+async function raw(path: string, init?: RequestInit): Promise<Response> {
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const headers = new Headers(init?.headers)
+  if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (method !== 'GET' && method !== 'HEAD') {
+    const csrf = readCookie('sutra_csrf')
+    if (csrf) headers.set('X-CSRF-Token', csrf)
+  }
+  const res = await fetch(path, { ...init, headers, credentials: 'same-origin' })
   if (!res.ok) {
     let msg = res.statusText
     try { const j = await res.json(); msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) } catch { /* non-JSON error body */ }
+    if (res.status === 401 && !path.startsWith('/api/auth/')) authListeners.forEach((l) => l())
     throw new ApiError(res.status, msg)
   }
+  return res
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await raw(path, init)
   return res.json() as Promise<T>
 }
 
 export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
+export const put = <T,>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
+export const del = <T,>(path: string, body?: unknown) => api<T>(path, { method: 'DELETE', body: body === undefined ? undefined : JSON.stringify(body) })
+export const upload = <T,>(path: string, form: FormData) => api<T>(path, { method: 'POST', body: form })
+
+/** Download a server-generated file (CSV / JSON) with the session and CSRF headers. */
+export async function downloadFrom(path: string, filename: string, body?: unknown) {
+  const res = await raw(path, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) })
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 /** Global data-version bus: any mutation bumps it so every view refetches live data. */
 type Listener = () => void
@@ -130,3 +179,13 @@ export function useApi<T>(path: string | null) {
   useEffect(() => { load() }, [load, version])
   return { data, error, loading, reload: load, setData }
 }
+
+export interface Me {
+  user: { id: number; email: string; name: string; role: string; role_label: string; territories: string[]; permissions: string[]
+    must_change_password: boolean; territory_scoped: boolean; masks_pii: boolean; assigned_accounts: number[] }
+  csrf_token: string
+  roles: Record<string, { label: string; scope: string; permissions: string[] }>
+  permissions: Record<string, string>
+}
+
+export interface Paged<T> { items: T[]; total: number; page: number; page_size?: number }

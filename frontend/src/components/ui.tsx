@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { AlertTriangle, BadgeCheck, Loader2, ShieldCheck } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { AlertTriangle, BadgeCheck, Loader2, ShieldCheck, X } from 'lucide-react'
 import { useUi } from '../lib/ui-store'
 import { SOURCE_LABEL, SOURCE_TONE } from '../lib/format'
 
@@ -164,3 +164,97 @@ export function PageHeader({ title, subtitle, action, eyebrow }: { title: string
 
 export const CHART_INK = '#64748B'
 export const CHART_GRID = '#E2E8F0'
+
+/** Accessible modal dialog: Esc closes, focus starts inside, background is inert to clicks. */
+export function Modal({ open, title, onClose, children, footer, wide }: {
+  open: boolean; title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-900/40 p-4" onMouseDown={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}
+        className={cx('card w-full max-h-[90vh] overflow-y-auto shadow-xl', wide ? 'max-w-3xl' : 'max-w-md')} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-hairline px-4 py-3 dark:border-slate-800">
+          <h2 className="text-[14px] font-semibold">{title}</h2>
+          <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="p-4">{children}</div>
+        {footer && <div className="flex justify-end gap-2 border-t border-hairline px-4 py-3 dark:border-slate-800">{footer}</div>}
+      </div>
+    </div>
+  )
+}
+
+/** Confirmation with an optional mandatory reason (recorded in the audit log). */
+export function ConfirmDialog({ open, title, body, confirmLabel = 'Confirm', danger, needReason, onConfirm, onClose }: {
+  open: boolean; title: string; body?: ReactNode; confirmLabel?: string; danger?: boolean; needReason?: boolean
+  onConfirm: (reason: string) => Promise<void> | void; onClose: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open) setReason('') }, [open])
+  const go = async () => {
+    setBusy(true)
+    try { await onConfirm(reason.trim()); onClose() } finally { setBusy(false) }
+  }
+  return (
+    <Modal open={open} title={title} onClose={onClose} footer={<>
+      <button className="btn" onClick={onClose}>Cancel</button>
+      <button className={cx(danger ? 'btn-primary !bg-alert hover:!bg-red-700' : 'btn-primary')} disabled={busy || (needReason && reason.trim().length < 3)} onClick={go}>
+        {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{confirmLabel}
+      </button></>}>
+      {body && <div className="text-[13px] text-slate-600 dark:text-slate-300">{body}</div>}
+      {needReason && (
+        <label className="mt-3 block">
+          <span className="mb-1 block text-[12px] font-medium text-slate-500">Reason (kept in the audit log)</span>
+          <textarea className="input min-h-[72px]" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+        </label>
+      )}
+    </Modal>
+  )
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: ReactNode; count?: number }[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div role="tablist" className="mb-4 flex flex-wrap gap-1 border-b border-hairline dark:border-slate-800">
+      {tabs.map((t) => (
+        <button key={t.id} role="tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}
+          className={cx('-mb-px border-b-2 px-3 py-2 text-[13px] font-medium transition', value === t.id ? 'border-cobalt text-cobalt dark:text-blue-300' : 'border-transparent text-slate-500 hover:text-ink dark:hover:text-slate-200')}>
+          {t.label}{t.count !== undefined && <span className="num ml-1.5 rounded bg-slate-100 px-1 text-[11px] text-slate-500 dark:bg-slate-800">{t.count}</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Pager({ page, total, pageSize, onPage }: { page: number; total: number; pageSize: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  if (pages <= 1) return null
+  return (
+    <div className="flex items-center justify-end gap-2 pt-3 text-[12px] text-slate-500">
+      <span className="num">{(page - 1) * pageSize + 1}–{Math.min(total, page * pageSize)} of {total}</span>
+      <button className="btn px-2 py-1" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">‹</button>
+      <button className="btn px-2 py-1" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">›</button>
+    </div>
+  )
+}
+
+export const ORIGIN_META: Record<string, { label: string; tone: 'slate' | 'cobalt' | 'verified' | 'review' | 'alert' | 'violet' | 'teal' }> = {
+  synthetic: { label: 'Synthetic demo', tone: 'review' },
+  imported: { label: 'Imported file', tone: 'cobalt' },
+  webhook: { label: 'Webhook', tone: 'violet' },
+  connector: { label: 'API connector', tone: 'cobalt' },
+  news: { label: 'Public news · unverified', tone: 'teal' },
+  manual: { label: 'Sandbox / manual', tone: 'slate' },
+}
+
+export function OriginBadge({ origin }: { origin?: string | null }) {
+  const m = ORIGIN_META[origin ?? 'synthetic'] ?? { label: origin ?? 'unknown', tone: 'slate' as const }
+  return <Badge tone={m.tone}>{m.label}</Badge>
+}
