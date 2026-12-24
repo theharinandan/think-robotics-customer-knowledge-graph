@@ -35,7 +35,7 @@ ANY_ROBOTS = r"robotic|robots?\b"  # says nothing about which kind, so it is onl
 WANTS: list[tuple[str, str]] = [
     ("JETSON-AGX-ORIN-64", r"\bagx\b"), ("JETSON-ORIN-NX-16", r"orin nx|jetson nx"), ("JETSON-ORIN-NANO-SUPER", r"jetson|orin nano|edge ai|gpu board"), ("SIMA-DEVKIT-3", r"\bsima\b"),
     ("RPI5-8G-IND", r"raspberry|\brpi\b"), ("ESP32-S3-AI-MIC", r"esp ?-?32|microcontroller|iot board"), ("LIDAR-SS-2D3D", r"\blidars?\b"), ("ARDUCAM-STEREO-IND", r"stereo|depth camera|machine vision|arducam"),
-    ("COBOT-6DOF-KIT", r"cobot|robot(ic)? arm|6.?dof"), ("DRONE-SURVEY-KIT", r"drone|\buavs?\b"), ("TR-0615-BLDC-4PK", r"bldc|brushless|drone motor"), ("YIHUA-938D", r"solder"),
+    ("COBOT-6DOF-KIT", r"cobot|robot(ic)? arm|6.?dof"), ("DRONE-SURVEY-KIT", r"\b(drone|uav) (kit|frame)s?|(needs?|wants?|buy|looking for) [\w ]{0,20}(drone|uav)|^\W*(survey )?(drone|uav)s?\b"), ("TR-0615-BLDC-4PK", r"bldc|brushless|drone motor"), ("YIHUA-938D", r"solder"),
     ("SVC-3DP-BATCH", r"3d.?print"), ("SVC-PCB-STACK", r"\bpcbs?\b"), ("SVC-BUILDBOX", r"\blab setup|turnkey|kits? for (students|school|lab)"), ("SVC-BULK-SOURCING", r"bulk sourc|sourcing contract"),
 ]
 MONEY = r"funding|raised|series [a-d]\b|seed round|grant|tender|expan|new (plant|lab|facility|campus)|hiring|budget"

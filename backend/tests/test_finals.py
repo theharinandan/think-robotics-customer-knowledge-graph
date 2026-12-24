@@ -361,7 +361,7 @@ def test_messy_list_is_sorted_into_customers_repeats_and_new_companies(fresh):
     assert by[2]["status"] in ("customer", "unsure") and by[13]["status"] in ("customer", "unsure")  # same name, no other proof: never 'new'
     assert by[4]["status"] == "repeat" and by[4]["same_as"] == 3
     assert by[14]["status"] == "skipped"
-    assert by[3]["status"] == "new" and by[3]["level"] == "Call first" and by[3]["pitch_from"] == "asked" and by[3]["pitch"][0]["sku"] == "LIDAR-SS-2D3D"
+    assert by[3]["status"] == "new" and by[3]["level"] == "Call first" and by[3]["pitch_from"] == "asked" and [p["sku"] for p in by[3]["pitch"]] == ["LIDAR-SS-2D3D"]  # 'LiDAR for survey drones' asks for a LiDAR, not a drone
     assert by[12]["level"] == "Later"  # a print shop is not a robotics buyer
     assert by[7]["pitch_from"] == "similar" and by[7]["first_order"] > 0
     assert d["summary"]["rows"] == 15 == sum(d["summary"][k] for k in ("new", "unsure", "customer", "known", "repeat", "skipped"))
