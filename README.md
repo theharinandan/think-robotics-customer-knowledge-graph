@@ -25,6 +25,19 @@ Deployment, backups and scaling: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Secur
 
 ---
 
+## What changed, by date
+
+The finals build is on `main`. The commit history has the details.
+
+| Date (2026) | What changed |
+|---|---|
+| 11 December | First version: customer knowledge graph, GSTIN checks, duplicate matching and golden records |
+| 13 December | PostgreSQL and SQLite data layer, sign-in with five roles, audit log, file import, connectors and webhooks, Docker and Render set-up |
+| 24 December | Finals build. Stronger matching with honest confidence, and new screens: Today, Ask, Meeting brief, Quotes with GST, Visit plan, Proof, Delete a person and Find new customers. One-click Windows launcher that sets up offline |
+| 28 December | Finals build merged into `main`, older Round 2 slides and video removed, and this summary added |
+
+---
+
 ## Demo in nine steps (demo mode)
 
 Press **Guided tour** in the top bar and the app walks through these.
