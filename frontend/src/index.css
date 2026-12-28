@@ -29,10 +29,11 @@
 }
 
 @layer components {
-  .card { @apply rounded-xl border border-hairline bg-surface shadow-card dark:border-slate-800 dark:bg-slate-900; }
+  main .grid > * { min-width: 0; }
+  .card { @apply min-w-0 rounded-xl border border-hairline bg-surface shadow-card dark:border-slate-800 dark:bg-slate-900; }
   .card-title { @apply text-[13px] font-semibold tracking-tight text-ink dark:text-slate-100; }
   .eyebrow { @apply text-[11px] font-medium uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400; }
-  .num { @apply font-mono tabular-nums; }
+  .num { @apply tabular-nums; }
   .btn { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-hairline bg-white px-3 py-1.5 text-[13px] font-medium text-ink transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800; }
   .btn-primary { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-cobalt px-3 py-1.5 text-[13px] font-medium text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50; }
   .input { @apply w-full rounded-lg border border-hairline bg-white px-3 py-2 text-[13px] text-ink outline-none transition placeholder:text-slate-400 focus:border-cobalt focus:ring-2 focus:ring-cobalt/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100; }

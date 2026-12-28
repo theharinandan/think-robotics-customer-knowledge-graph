@@ -1,10 +1,14 @@
-# Pure-wheel dependencies only — no C/C++ compiler needed. Python 3.10+.
-# SQLite (with FTS5) and difflib come from the Python standard library.
-fastapi>=0.110,<1.0
-uvicorn[standard]>=0.29,<1.0
-pydantic>=2.5,<3.0
+# SUTRA backend. Python 3.11+. All wheels are pure Python or have prebuilt wheels (no compiler needed).
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+pydantic>=2.7,<3.0
+sqlalchemy>=2.0.30,<3.0
+alembic>=1.13,<2.0
+psycopg[binary]>=3.2,<4.0      # PostgreSQL driver (production)
 networkx>=3.2,<4.0
-pytest>=7.4
-httpx>=0.27,<1.0
+httpx>=0.27,<1.0               # connector HTTP client + test client
+python-multipart>=0.0.9        # file uploads
+openpyxl>=3.1,<4.0             # .xlsx imports
+defusedxml>=0.7,<1.0           # safe RSS/Atom parsing
 # Optional speed-up for fuzzy name matching (auto-detected, never required):
 # rapidfuzz>=3.6

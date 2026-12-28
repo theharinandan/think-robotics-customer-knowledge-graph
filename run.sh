@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Think Robotics Customer Knowledge Graph — one-command launcher (macOS / Linux)
+# SUTRA (Think Robotics Customer Knowledge Graph): one-command launcher (macOS / Linux)
 set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${PORT:-8000}"
@@ -24,5 +24,9 @@ if [ ! -f frontend/dist/index.html ]; then
   fi
 fi
 
-echo "→ Think Robotics KG running at http://127.0.0.1:${PORT}"
+echo "→ SUTRA running at http://127.0.0.1:${PORT}"
+if [ -z "${SUTRA_ADMIN_PASSWORD:-}" ]; then
+  echo "→ Sign in as admin@sutra.local. On first start a password is generated into data/initial-admin-password.txt"
+  echo "  (set SUTRA_ADMIN_PASSWORD before the first start to choose your own; demo users share it)."
+fi
 exec python -m uvicorn backend.main:app --host 127.0.0.1 --port "$PORT"
