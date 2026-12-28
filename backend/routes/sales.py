@@ -216,7 +216,7 @@ class QuoteRequest(BaseModel):
     contact: Optional[str] = Field(default=None, max_length=120)
     play: Optional[str] = Field(default=None, max_length=32)
     note: Optional[str] = Field(default=None, max_length=2000)
-    terms: str = Field(default=quotes.DEFAULT_TERMS, max_length=16)
+    terms: str = Field(default=quotes.DEFAULT_TERMS, max_length=24)
 
 
 def _quote_parts(conn: db.Conn, user: User, req: QuoteRequest) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]]:

@@ -60,6 +60,14 @@ def test_payment_parts_always_add_up(total):
         assert round(sum(p["amount"] for p in quotes.schedule(k, total)), 2) == total
 
 
+def test_every_kind_of_terms_can_be_saved_and_ordered(fresh):
+    offered = [t["key"] for t in fresh.get("/api/quotes/options/1").json()["terms"]]
+    assert offered == list(quotes.TERMS)
+    for k in offered:
+        o = order(fresh, terms=k)
+        assert o["terms_label"] == quotes.TERMS[k]["label"], k
+
+
 def test_amount_in_words_uses_lakh_and_crore():
     assert quotes.in_words(1475840.09) == "Rupees Fourteen Lakh Seventy Five Thousand Eight Hundred Forty and Nine Paise only"
     assert quotes.in_words(20000019) == "Rupees Two Crore Nineteen only"

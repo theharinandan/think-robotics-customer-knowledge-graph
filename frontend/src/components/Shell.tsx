@@ -209,7 +209,7 @@ function Walkthrough() {
 function Toasts() {
   const { toasts } = useUi()
   return (
-    <div className="pointer-events-none fixed bottom-20 left-1/2 lg:bottom-5 z-[70] flex -translate-x-1/2 flex-col items-center gap-2">
+    <div className="no-print pointer-events-none fixed bottom-20 left-1/2 lg:bottom-5 z-[70] flex -translate-x-1/2 flex-col items-center gap-2">
       {toasts.map((t) => (
         <div key={t.id} className="pointer-events-auto flex items-center gap-2 rounded-lg bg-ink px-3.5 py-2 text-[13px] text-white shadow-lg dark:bg-slate-800">
           {t.tone === 'ok' ? <CheckCircle2 className="h-4 w-4 text-emerald-400" /> : t.tone === 'warn' ? <AlertTriangle className="h-4 w-4 text-amber-400" /> : <XCircle className="h-4 w-4 text-red-400" />}

@@ -167,7 +167,7 @@ export function OrderView({ id }: { id: number }) {
           <h2 className="text-[13px] font-semibold text-slate-500 dark:text-slate-400">Payment</h2>
           <dl className="mt-1.5 text-[14px]">{([['Order total', m.total], ['Received', m.paid], ['Left to pay', m.left]] as const).map(([k, v]) => <div key={k} className="flex justify-between gap-3 py-0.5"><dt>{k}</dt><dd className="num">{money(v)}</dd></div>)}</dl>
           {m.due > 0
-            ? <p className={cx('mt-2 rounded-lg p-2.5 text-[13.5px]', m.overdue ? 'bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-200' : 'bg-slate-50 dark:bg-slate-800/60')}><span className="num font-semibold">{money(m.due)}</span> {m.overdue ? 'is overdue' : 'due'}. {m.why}.</p>
+            ? <p className={cx('mt-2 rounded-lg p-2.5 text-[13.5px]', m.overdue ? 'bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-200' : 'bg-slate-50 dark:bg-slate-800/60')}><span className="num font-semibold">{money(m.due)}</span> {m.why === 'Advance' ? 'advance is due' : `${m.overdue ? 'was' : 'is'} due ${m.why[0].toLowerCase()}${m.why.slice(1)}`}.</p>
             : <p className="mt-2 text-[13.5px] text-slate-600 dark:text-slate-300">{m.why}{/[.]$/.test(m.why) ? '' : '.'}</p>}
           {o.terms_label && <p className="mt-2 text-[12.5px] text-slate-500">Terms: {o.terms_label}</p>}
           {act && m.left > 0 && o.status !== 'cancelled' && <button className="btn mt-3 w-full justify-center py-2" onClick={() => setForm('pay')}><Banknote className="h-4 w-4" />Record a payment</button>}

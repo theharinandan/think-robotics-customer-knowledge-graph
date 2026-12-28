@@ -156,7 +156,7 @@ function StartOrder({ q }: { q: Quote }) {
     <form onSubmit={start} className="no-print card mb-3 flex flex-wrap items-end gap-3 p-4">
       <p className="basis-full text-[14px]"><strong className="font-semibold">Won. When will it be sent?</strong> The date goes on the order, and Today warns you before it passes.</p>
       <label className="text-[13px] font-medium">Delivery date<input type="date" required min={isoDay(0)} max={isoDay(730)} value={date} onChange={(e) => setDate(e.target.value)} className="input num mt-1 text-[16px] sm:text-[14px]" /></label>
-      <label className="min-w-0 flex-1 text-[13px] font-medium">Their purchase order number<input value={po} maxLength={64} onChange={(e) => setPo(e.target.value)} placeholder="If they gave one" className="input mt-1 text-[16px] sm:text-[14px]" /></label>
+      <label className="min-w-0 flex-1 basis-52 text-[13px] font-medium">Their purchase order number<input value={po} maxLength={64} onChange={(e) => setPo(e.target.value)} placeholder="If they gave one" className="input mt-1 text-[16px] sm:text-[14px]" /></label>
       <button className="btn-primary py-2.5" disabled={busy || !date}>Start the order</button>
     </form>
   )
@@ -190,10 +190,10 @@ export function QuoteView({ id }: { id: number }) {
         <button className="btn ml-auto" onClick={() => window.print()}><Printer className="h-4 w-4" />Print or save PDF</button>
       </div>
       <article className="card p-5 sm:p-8">
-        <header className="flex flex-wrap justify-between gap-4 border-b border-hairline pb-4 dark:border-slate-700">
+        <div className="flex flex-wrap justify-between gap-4 border-b border-hairline pb-4 dark:border-slate-700">
           <div><div className="text-[17px] font-semibold">{q.supplier.name}</div><div className="text-[13px] text-slate-500">Supplied from {q.supplier.state} ({q.supplier.state_code})</div>{pi && <div className="text-[13px] text-slate-500">{q.supplier.address && <div>{q.supplier.address}</div>}<div className="num">{q.supplier.gstin ? `GSTIN ${q.supplier.gstin}` : 'Supplier GSTIN: to be added'}</div></div>}</div>
           <div className="sm:text-right"><div className="text-[17px] font-semibold">{pi ? 'Proforma invoice' : 'Quotation'}</div><div className="num text-[13px]">{pi?.no ?? q.quote_no}</div><div className="text-[13px] text-slate-500">{fmtDate(pi?.at ?? q.created_at)}, valid until {fmtDate(q.valid_until)}</div>{pi && <div className="num text-[13px] text-slate-500">Quotation {q.quote_no}</div>}</div>
-        </header>
+        </div>
         <div className="mt-4 grid gap-4 text-[14px] sm:grid-cols-2">
           <div><div className="text-[13px] text-slate-500">Bill to</div><div className="font-semibold">{q.bill_to.name}</div><div>{[q.bill_to.area, q.bill_to.city, q.bill_to.pin].filter(Boolean).join(', ')}</div><div className="num text-[13px]">{q.bill_to.gstin ? `GSTIN ${q.bill_to.gstin}` : 'GSTIN not given'}</div>{q.bill_to.contact && <div className="text-[13px]">Attention: {q.bill_to.contact}</div>}</div>
           <div><div className="text-[13px] text-slate-500">Place of supply</div><div>{q.bill_to.delivery_state_name} ({q.bill_to.delivery_state})</div></div>

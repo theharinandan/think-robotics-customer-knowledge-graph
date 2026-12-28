@@ -35,10 +35,11 @@ The finals build is on `main`. The commit history has the details.
 | 13 December | PostgreSQL and SQLite data layer, sign-in with five roles, audit log, file import, connectors and webhooks, Docker and Render set-up |
 | 24 December | Finals build. Stronger matching with honest confidence, and new screens: Today, Ask, Meeting brief, Quotes with GST, Visit plan, Proof, Delete a person and Find new customers. One-click Windows launcher that sets up offline |
 | 28 December | Finals build merged into `main`, older Round 2 slides and video removed, and this summary added |
+| 28 December | Order tracker, payment terms and proforma invoice, after reading buyers' reviews of Think Robotics. Printed quotes now show their heading |
 
 ---
 
-## Demo in nine steps (demo mode)
+## Demo in ten steps (demo mode)
 
 Press **Guided tour** in the top bar and the app walks through these.
 
@@ -46,11 +47,12 @@ Press **Guided tour** in the top bar and the app walks through these.
 2. **Ask** (`/ask`): `vaayu autonomus` finds Vayu despite the spelling. `procurement@gmail.com` is refused, because three customers share it.
 3. **Meeting brief** (`/meet/1`): one phone screen with what to say, what to avoid, what they looked at on the website, and how sure each fact is. Every claim opens its source record.
 4. **Quote** (`/quotes/new?account=1`): items filled in from open enquiries, CGST+SGST or IGST worked out. A 10% discount waits for a manager.
-5. **Territory** (`/territory`): *"Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L"* becomes editable filters.
-6. **Find new customers** (`/leads`): press **Try a messy sample**. A trade fair list is split into customers you already have, repeats, and new companies ranked by who to call first, with what to talk about and a message in English and Hindi. The other tabs show happy customers to ask for introductions and where to look for more companies.
-7. **Hard test** (`/proof`): type any number, get about 1,500 new messy records, and see the match rate, the wrong joins, three simpler methods on the same records, and every mistake.
-8. **Switch a system off** (`/proof?tab=off`): remove the CRM and watch facts become unknown.
-9. **Delete a person** (`/privacy`): find someone in every table, delete them, search again.
+5. **Orders** (`/orders`): one order is late and part sent. See what is left, record a dispatch or a new date, and press **Tell the customer** for the message in English and Hindi. On a sent quote, **Make proforma invoice** gives the buyer's office the paper it needs, with the advance worked out.
+6. **Territory** (`/territory`): *"Karnataka and Pune accounts buying NVIDIA Jetson with spend > 5L"* becomes editable filters.
+7. **Find new customers** (`/leads`): press **Try a messy sample**. A trade fair list is split into customers you already have, repeats, and new companies ranked by who to call first, with what to talk about and a message in English and Hindi. The other tabs show happy customers to ask for introductions and where to look for more companies.
+8. **Hard test** (`/proof`): type any number, get about 1,500 new messy records, and see the match rate, the wrong joins, three simpler methods on the same records, and every mistake.
+9. **Switch a system off** (`/proof?tab=off`): remove the CRM and watch facts become unknown.
+10. **Delete a person** (`/privacy`): find someone in every table, delete them, search again.
 
 Also worth showing: **Visit plan** (`/plan`), **Matching review** (`/resolution`), **Live data test** (`/ingest`) and the **Knowledge graph** (`/graph?account=1`). **Reset demo** (administrator) restores the baseline.
 
@@ -76,7 +78,7 @@ SUTRA flagged 88 to 92% of its own mistakes. On the 233 demo records it finds 97
 | **Entity resolution** | Blocking, explainable additive scores (GSTIN 0.98, PAN 0.92, domain 0.48, name ≤ 0.38, phone 0.36, personal e-mail 0.42, city+PIN 0.08), Indian spelling variants folded together, auto-merge ≥ 0.72, review 0.55–0.72, weak-bridge pruning. A phone, e-mail or domain used by several unrelated companies is marked shared and stops counting. When exactly one company fits by name and place it is joined as "only candidate"; if two fit, a person decides. Different valid PANs never merge; strong evidence with a PAN conflict goes to a conflict queue. Free-mail and reseller domains are never identity evidence. Weights and thresholds are calibrated on screen against synthetic ground truth **and** reviewer decisions. Every decision is reversible and kept in history. |
 | **Golden record** | Field-level survivorship (ERP > CRM > Support > RFQ > Public, then recency), with value, source, record id, timestamp, conflict flag and competing values. Confidence rises when independent sources agree and falls when they conflict or go quiet. The date something was observed is kept apart from the date it was recorded. Manual corrections win, keep the previous value and can be revoked. |
 | **Workflows** | Account Briefs (support-first gating, monthly/quarterly/yearly spend, meeting prep with citations). Territory Queries (deterministic parser: geography, PIN, product, vertical, spend, recency, active/dormant, open/no tickets, triggers). Lead Discovery (lookalike fit scores marked as inference). Next-Need Signals (rule-based, evidence-cited, accept/dismiss/won/lost tracking; never presented as a prediction). |
-| **Selling** | Ranked daily list (value × chance × urgency, chance learned from Won and Lost). Follow-up drafts in English and Hindi that open in WhatsApp or mail; the app sends nothing itself. GST quotes with approval above a set discount. Visit plan by straight-line distance. Website visits are tied to a customer only by a sign-in or an unshared network. |
+| **Selling** | Ranked daily list (value × chance × urgency, chance learned from Won and Lost). Follow-up drafts in English and Hindi that open in WhatsApp or mail; the app sends nothing itself. GST quotes with payment terms; a large discount or credit needs a manager. Proforma invoices with the amount in words, which say so when bank details or the supplier GSTIN are missing. Orders with part dispatches, promised dates, payments and an undo that crosses out instead of deleting; a late order goes on the Today list until it is sent or gets a new date. Visit plan by straight-line distance. Website visits are tied to a customer only by a sign-in or an unshared network. |
 | **Governance** | Five roles with server-side RBAC, territory scoping and account assignments, PII masking for analysts, hash-chained append-only audit log, retention purge, per-account erasure, and find-and-delete for one person with a second search as proof. Deleted people are dropped again if a later import contains them. |
 
 Accuracy note: precision/recall/F1 on screen are measured on the synthetic labelled dataset only. They say nothing about accuracy on real customer data. Reviewer decisions are collected as labelled data so real accuracy can be measured once there are enough.
@@ -108,10 +110,10 @@ Sources ──► Import / Connector / Webhook / News ──► raw_records (ori
 | `backend/entity_resolution.py`, `survivorship.py`, `pipeline.py` | Matching, golden records, orchestration |
 | `backend/graph_engine.py`, `workflows.py` | Knowledge graph and the four workflows |
 | `backend/confidence.py`, `pins.py`, `lookup.py` | How sure we are of a fact, PIN repair, ask-anything |
-| `backend/opportunities.py`, `buying_stage.py`, `quotes.py`, `visit_plan.py`, `web_sessions.py` | Today list, buying stage, quotes, visit plan, website visits |
+| `backend/opportunities.py`, `buying_stage.py`, `quotes.py`, `orders.py`, `visit_plan.py`, `web_sessions.py` | Today list, buying stage, quotes and proforma invoices, orders, visit plan, website visits |
 | `backend/benchmark.py`, `outage.py`, `privacy.py`, `hashing.py` | Hard test, switching a system off, deleting a person, keyed hashes |
 | `backend/retention.py` | Purge and erasure |
-| `frontend/src` | The web app: Today, Ask, Meeting brief, Quotes, Visit plan, Proof, Delete a person, and the exploring and set-up screens |
+| `frontend/src` | The web app: Today, Ask, Meeting brief, Quotes, Orders, Visit plan, Proof, Delete a person, and the exploring and set-up screens |
 
 API documentation is served at `/api/docs` (OpenAPI).
 
@@ -119,7 +121,7 @@ API documentation is served at `/api/docs` (OpenAPI).
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest backend/tests -q          # 127 tests, on SQLite
+python -m pytest backend/tests -q          # 152 tests, on SQLite
 TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost/sutra_test python -m pytest backend/tests -q
 ```
 

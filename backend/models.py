@@ -306,7 +306,7 @@ quotes = Table(
     TS("closed_at"),
     TS("valid_until"),
     # payment terms, a key of quotes.TERMS. Empty on quotes made before terms were recorded.
-    Column("terms", String(16)),
+    Column("terms", String(24)),
     # the proforma invoice shares the quote's items and totals, so only its number and date are kept
     Column("proforma_no", String(32), unique=True, index=True),
     TS("proforma_at"),
@@ -323,7 +323,7 @@ orders = Table(
     Column("bill_to", Text, nullable=False),
     Column("lines", Text, nullable=False),
     Column("totals", Text, nullable=False),
-    Column("terms", String(16)),
+    Column("terms", String(24)),
     Column("promised_date", String(10), nullable=False),  # the first promise; later ones are events
     Column("created_by", Integer, ForeignKey("users.id", ondelete="SET NULL")),
     TS("created_at", False),
