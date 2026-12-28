@@ -1,6 +1,6 @@
 # SUTRA: Customer Knowledge Graph and B2B Sales Intelligence for Think Robotics
 
-**CODERED '26 (E-Cell BMSIT&M, Bengaluru) · Track 6: Think Robotics · PS-01 · Team Matrix**
+**CODERED '26 · Track 6: Think Robotics · PS-01 · Team Matrix**
 
 SUTRA turns scattered customer records (CRM, GST invoices, support tickets, web RFQs, public news) into one trusted golden record per company. It checks GSTINs, resolves duplicates with explainable and reversible decisions, keeps field-level lineage for every value, and tells a salesperson what to do next: who to call today, what to say, what to quote, and how sure it is. It works on a phone, and it says "unknown" instead of guessing.
 
