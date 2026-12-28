@@ -83,6 +83,10 @@ class Settings:
     supplier_state: str = field(default_factory=lambda: os.environ.get("SUTRA_SUPPLIER_STATE", "07"))  # GST state code; registered office is in Delhi
     discount_approval_above: float = field(default_factory=lambda: float(os.environ.get("SUTRA_DISCOUNT_APPROVAL_ABOVE", "8")))
     quote_validity_days: int = field(default_factory=lambda: _int("SUTRA_QUOTE_VALIDITY_DAYS", 15))
+    # Printed on proforma invoices. Left empty the invoice says they are missing; the app never makes them up.
+    supplier_gstin: str | None = field(default_factory=lambda: os.environ.get("SUTRA_SUPPLIER_GSTIN") or None)
+    supplier_address: str | None = field(default_factory=lambda: os.environ.get("SUTRA_SUPPLIER_ADDRESS") or None)
+    bank_details: str | None = field(default_factory=lambda: os.environ.get("SUTRA_BANK_DETAILS") or None)  # lines split by |
 
     # ---- integrations (all optional)
     gst_provider: str = field(default_factory=lambda: os.environ.get("SUTRA_GST_PROVIDER", "none"))

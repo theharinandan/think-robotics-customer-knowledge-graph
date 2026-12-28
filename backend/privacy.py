@@ -28,12 +28,15 @@ PLACES: list[tuple[str, str, tuple[str, ...], str]] = [
     ("webhook_events", "id", ("payload", "error"), "Webhook deliveries"),
     ("web_sessions", "id", ("email",), "Website visits"),
     ("quotes", "id", ("bill_to", "note"), "Quotes"),
+    ("orders", "id", ("bill_to", "customer_po"), "Orders"),
+    ("order_events", "id", ("data",), "Order history"),
     ("news_items", "id", ("title", "summary", "match_detail"), "News items"),
     ("field_overrides", "id", ("value", "previous_value", "reason"), "Manual corrections"),
     ("review_decisions", "id", ("note", "reason", "reasons_at_decision"), "Review decisions"),
     ("signal_feedback", "id", ("note", "evidence"), "Sales feedback"),
 ]
 _RAW_TEXT = ("payload", "raw_values", "transformations")
+_NAMED = {"quotes", "orders", "order_events"}  # our own papers: a contact's name on them is theirs
 
 
 class Person:
@@ -122,7 +125,7 @@ def _scan(conn: db.Conn, person: Person, linked: set[str]) -> dict[str, list[dic
             found.setdefault("Source records", []).append({"id": f"EV-{r['seq']:04d}", "record_id": r["record_id"], "what": what, "where": r["source"].replace("_", " ").title(), "company": r["name"]})
     for table, key, cols, label in PLACES:
         for r in conn.execute(f"SELECT {key}, {', '.join(cols)} FROM {table}").fetchall():  # noqa: S608 - fixed names
-            hit = [c for c in cols if person.scrub(r[c], table == "quotes")[1]]
+            hit = [c for c in cols if person.scrub(r[c], table in _NAMED)[1]]
             if hit:
                 found.setdefault(label, []).append({"id": str(r[key]), "what": hit, "where": label, "company": None})
     n = sum(1 for r in conn.execute("SELECT data FROM accounts").fetchall() if person.scrub(r["data"])[1])
@@ -183,7 +186,7 @@ def erase(conn: db.Conn, state: State, identifier: str, user: User, reason: str,
     visits = 0
     for table, key, cols, _label in PLACES:
         for r in conn.execute(f"SELECT {key}, {', '.join(cols)} FROM {table}").fetchall():  # noqa: S608
-            upd = {c: v for c in cols for v, n in [person.scrub(r[c], table == "quotes")] if n}
+            upd = {c: v for c in cols for v, n in [person.scrub(r[c], table in _NAMED)] if n}
             if not upd:
                 continue
             changed += 1

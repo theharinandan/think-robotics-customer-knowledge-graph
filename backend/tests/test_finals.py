@@ -307,7 +307,7 @@ def test_privacy_needs_permission_and_a_real_identifier(fresh, as_user):
 
 
 def test_migration_up_and_down(tmp_path, monkeypatch):
-    """Revision 0002 must add its three tables without touching the search index."""
+    """Revisions 0002 and 0003 must add their tables, and go away again, without touching the search index."""
     import os
     import sqlite3
     import subprocess
@@ -324,12 +324,14 @@ def test_migration_up_and_down(tmp_path, monkeypatch):
         with sqlite3.connect(path) as c:
             return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     alembic("upgrade", "head")
-    new = {"web_sessions", "quotes", "privacy_suppressions"}
-    assert new <= tables() and "accounts_fts" in tables()
-    alembic("downgrade", "-1")
+    new, orders_ = {"web_sessions", "quotes", "privacy_suppressions"}, {"orders", "order_events"}
+    assert new | orders_ <= tables() and "accounts_fts" in tables()
+    alembic("downgrade", "0002")
+    assert new <= tables() and not (orders_ & tables())
+    alembic("downgrade", "0001")
     assert not (new & tables()) and "accounts_fts" in tables()
     alembic("upgrade", "head")
-    assert new <= tables()
+    assert new | orders_ <= tables()
 
 
 def test_scripts_keep_their_type_when_windows_says_text_plain():

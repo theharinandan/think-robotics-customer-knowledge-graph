@@ -3,8 +3,8 @@
     expected value = order value x win rate x how soon it matters x how sure we are it is this customer
 
 Win rates start as stated assumptions and move with the team's own won/lost results (a Beta prior
-worth ``PRIOR_WEIGHT`` past deals). A customer with an unresolved Critical ticket gets FIX_FIRST and
-nothing else: no selling until the problem is solved.
+worth ``PRIOR_WEIGHT`` past deals). A customer with an unresolved Critical ticket gets FIX_FIRST, and a
+customer with a late order gets DELIVERY, before anything is sold to them.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from .workflows import account_signals, days_ago, discover_leads, inr
 PRIOR_WEIGHT = 10
 PLAYS: dict[str, dict[str, Any]] = {
     "FIX_FIRST": {"name": "Fix first", "rate": 0.50, "go": "ticket", "about": "A Critical problem is open. Solve it before selling anything."},
+    "DELIVERY": {"name": "Delivery update", "rate": 0.50, "go": "order", "about": "An order is late, almost due, or has no delivery date. Tell the customer before they have to ask."},
     "STALE_QUOTE": {"name": "Send or chase the quote", "rate": 0.35, "go": "quote", "about": "They asked for a price and are still waiting, or have a quote and have gone quiet."},
     "REORDER_DUE": {"name": "Reorder due", "rate": 0.40, "go": "quote", "about": "They buy this at a regular interval and the next order is due."},
     "COLLECT": {"name": "Collect payment", "rate": 0.60, "go": "message", "about": "An invoice is overdue. Money already earned."},
@@ -82,7 +83,7 @@ def _short(name: str) -> str:
 
 
 def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[dict[str, Any]],
-               whitespace: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+               whitespace: dict[str, Any] | None = None, orders: list[dict[str, Any]] = ()) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
 
     def add(play: str, value: float, urgency: float, headline: str, why: list[str], ev: list[str], lines: list[dict[str, Any]] = (), sure: float = 1.0) -> None:
@@ -92,6 +93,17 @@ def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[d
     n = len(acc["invoices"])
     avg = acc["lifetime_revenue"] / n if n else 0.0
     crit = [t for t in acc["tickets"] if t["severity"] == "Critical" and t["status"] != "Resolved"]
+    due_out = sorted((o for o in orders if o["late"] or o["due_soon"]), key=lambda o: o["days_left"])
+    undated = [q for q in quotes if q["status"] == "won" and not q["order_id"]]
+    if due_out:
+        o = due_out[0]
+        add("DELIVERY", o["pending_value"], 1.5 if o["late"] else 1.2, f"{o['pending']} of {o['qty']} items still to send",
+            [f"{o['order_no']} was promised for {o['promised_text']}, {o['when']}"] + ([f"{len(due_out) - 1} more order{'s' if len(due_out) > 2 else ''} to update"] if len(due_out) > 1 else []), [])
+        out[-1] |= {"open": {"to": f"/orders/{o['id']}", "label": "Open order"}, "message": o["message"], "answer_first": o["late"] and not crit}
+    elif undated:
+        q = undated[0]
+        add("DELIVERY", q["total"], 1.2, "Order won, no delivery date yet", [f"Quote {q['quote_no']} was won. Give the customer a date"], [])
+        out[-1]["open"] = {"to": f"/quotes/{q['id']}", "label": "Set the date"}
     if crit:
         t = crit[-1]
         span = max(1.0, (days_ago(acc["invoices"][0]["date"]) - days_ago(acc["invoices"][-1]["date"])) / 365) if n else 1.0
@@ -160,12 +172,10 @@ def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[d
 # --------------------------------------------------------------------------- ready-to-send messages
 def message(play: str, acc: dict[str, Any], c: dict[str, Any], who: str | None) -> dict[str, str]:
     """Plain, editable text. No price promise, no stock promise, no claim about who we are partnered with."""
-    words = (who or "").split()
-    first = " ".join(words[:2] if words and words[0].lower().rstrip(".") in ("prof", "dr", "mr", "mrs", "ms", "shri", "smt") else words[:1])
-    hi_en, hi_hi = f"Hi {first}," if first else "Hello,", f"नमस्ते {first} जी," if first else "नमस्ते,"
     item = c["headline"]
     en = {
         "FIX_FIRST": f"I am following up on the open issue: {item}. I am checking with our support team now and will come back to you today with a clear date for the fix.",
+        "DELIVERY": "Thank you for your order. I am confirming the delivery date with our warehouse and will send it to you today.",
         "STALE_QUOTE": f"You had asked us for a price on {item}. Is this still needed? I can send a GST quotation today. If the quantity or delivery city has changed, just reply here.",
         "REORDER_DUE": f"You usually order {item} around this time. Shall I prepare a quotation with the same quantity, or has the requirement changed?",
         "COLLECT": f"A gentle reminder about {item} on your account. Is anything holding up the payment, such as a missing document or a correction in the invoice? I can sort it out today.",
@@ -180,6 +190,7 @@ def message(play: str, acc: dict[str, Any], c: dict[str, Any], who: str | None) 
     }[play]
     hi = {
         "FIX_FIRST": f"आपकी समस्या ({item}) के बारे में लिख रहा हूँ। हमारी सपोर्ट टीम से बात कर रहे हैं और आज ही आपको ठीक होने की तारीख बताएँगे।",
+        "DELIVERY": "आपके ऑर्डर के लिए धन्यवाद। हम अपने वेयरहाउस से डिलीवरी की तारीख पक्की कर रहे हैं और आज ही आपको बताएँगे।",
         "STALE_QUOTE": f"आपने {item} का दाम पूछा था। क्या अभी भी ज़रूरत है? GST कोटेशन आज ही भेज सकते हैं। मात्रा या डिलीवरी शहर बदला हो तो यहीं बता दीजिए।",
         "REORDER_DUE": f"आप आम तौर पर इसी समय {item} मँगाते हैं। क्या उतनी ही मात्रा का कोटेशन बना दें, या ज़रूरत बदल गई है?",
         "COLLECT": f"आपके खाते में {item} बाकी है। क्या भुगतान में कोई दिक्कत है, जैसे कोई काग़ज़ या बिल में सुधार? आज ही ठीक करवा देंगे।",
@@ -192,10 +203,18 @@ def message(play: str, acc: dict[str, Any], c: dict[str, Any], who: str | None) 
         "LEAD_LIST": f"Think Robotics भारत में रोबोटिक्स और एज AI हार्डवेयर देता है। आपके क्षेत्र की टीमें अक्सर {item} से शुरुआत करती हैं। क्या अगले तीन महीनों में ऐसी कोई योजना है?",
         "REFERRAL": "हमसे दोबारा ख़रीदने के लिए धन्यवाद। क्या आप किसी और टीम को जानते हैं जिसे ऐसा हार्डवेयर चाहिए? आप मिलवा दें तो उनका पूरा ध्यान हम रखेंगे।",
     }[play].replace("लिख रहा हूँ", "लिख रहे हैं")
-    e, h = f"{hi_en}\n\n{en}\n\nThink Robotics", f"{hi_hi}\n\n{hi}\n\nThink Robotics"
+    return pack(who, en, hi, item)
+
+
+def pack(who: str | None, en: str, hi: str, subject: str) -> dict[str, str]:
+    """Greeting, signature and the links that open WhatsApp or mail with the text filled in."""
+    words = (who or "").split()
+    first = " ".join(words[:2] if words and words[0].lower().rstrip(".") in ("prof", "dr", "mr", "mrs", "ms", "shri", "smt") else words[:1])
+    e = f"{f'Hi {first},' if first else 'Hello,'}\n\n{en}\n\nThink Robotics"
+    h = f"{f'नमस्ते {first} जी,' if first else 'नमस्ते,'}\n\n{hi}\n\nThink Robotics"
     # Text only: the demo's phone numbers are made up and could belong to a real person, so no number is ever put in the link.
     return {"en": e, "hi": h, "whatsapp_en": "https://wa.me/?text=" + urlquote(e), "whatsapp_hi": "https://wa.me/?text=" + urlquote(h),
-            "mail": f"mailto:?subject={urlquote('Think Robotics: ' + item[:60])}&body={urlquote(e)}"}
+            "mail": f"mailto:?subject={urlquote('Think Robotics: ' + subject[:60])}&body={urlquote(e)}"}
 
 
 def lead_message(lead: dict[str, Any]) -> dict[str, str]:
@@ -213,8 +232,11 @@ def lead_message(lead: dict[str, Any]) -> dict[str, str]:
 
 # --------------------------------------------------------------------------- the list
 def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[str, str]],
-               hidden: set[tuple[int, str]] = frozenset(), worked: set[tuple[int, str]] = frozenset()) -> dict[str, Any]:
+               hidden: set[tuple[int, str]] = frozenset(), worked: set[tuple[int, str]] = frozenset(), orders: list[dict[str, Any]] = ()) -> dict[str, Any]:
     rt = rates(outcomes)
+    o_by: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for o in orders:
+        o_by[o["account_id"]].append(o)
     q_by: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for q in quotes:
         q_by[q["account_id"]].append(q)
@@ -227,13 +249,13 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
     items: list[dict[str, Any]] = []
     for acc in state.active_accounts():
         aid = acc["account_id"]
-        cs = candidates(acc, v_by[aid], q_by[aid], ws.get(aid))
+        cs = candidates(acc, v_by[aid], q_by[aid], ws.get(aid), o_by[aid])
         for c in cs:
             r = rt[c["play"]]["rate"]
             c["rate"] = r
             c["expected"] = round(c["value"] * r * c["sure"], 2)
             c["score"] = c["expected"] * c["urgency"]
-        cs = sorted((c for c in cs if (aid, c["play"]) not in hidden), key=lambda c: (not c.pop("answer_first", False), -c["score"]))  # someone waiting for a price comes before any new pitch
+        cs = sorted((c for c in cs if (aid, c["play"]) not in hidden), key=lambda c: (not c.pop("answer_first", False), -c["score"]))  # someone waiting for goods or a price comes before any new pitch
         if not cs:
             continue
         best = cs[0]
@@ -242,7 +264,7 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
                       "city": acc.get("city"), "pin": acc.get("pin"), "health": acc["health"], "contact": who, "play_name": PLAYS[best["play"]]["name"], "go": PLAYS[best["play"]]["go"],
                       "working": (aid, best["play"]) in worked, "stage": buying_stage.infer(acc, v_by[aid], q_by[aid]), "identity": acc["identity"]["level"],
                       "also": [{"play": c["play"], "play_name": PLAYS[c["play"]]["name"], "headline": c["headline"], "expected": c["expected"]} for c in cs[1:4]],
-                      "message": message(best["play"], acc, best, who)})
+                      "message": best.get("message") or message(best["play"], acc, best, who)})
     for l in leads["prospects"]:
         aid = l["account_id"]
         if (aid, "NEW_LEAD") in hidden or not l["triggers"]:

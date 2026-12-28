@@ -269,7 +269,7 @@ signal_feedback = Table(
     TS("created_at", False),
 )
 
-# ============================================================================ website sessions, quotes, privacy
+# ============================================================================ website sessions, quotes, orders, privacy
 web_sessions = Table(
     "web_sessions", metadata,
     Column("id", Integer, primary_key=True),
@@ -305,6 +305,45 @@ quotes = Table(
     TS("sent_at"),
     TS("closed_at"),
     TS("valid_until"),
+    # payment terms, a key of quotes.TERMS. Empty on quotes made before terms were recorded.
+    Column("terms", String(16)),
+    # the proforma invoice shares the quote's items and totals, so only its number and date are kept
+    Column("proforma_no", String(32), unique=True, index=True),
+    TS("proforma_at"),
+)
+
+# What was agreed when the quote was won. Never edited: everything later is a row in order_events.
+orders = Table(
+    "orders", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("order_no", String(32), nullable=False, unique=True),
+    Column("account_id", Integer, nullable=False, index=True),
+    Column("quote_id", Integer, ForeignKey("quotes.id", ondelete="SET NULL"), unique=True),
+    Column("customer_po", String(64)),
+    Column("bill_to", Text, nullable=False),
+    Column("lines", Text, nullable=False),
+    Column("totals", Text, nullable=False),
+    Column("terms", String(16)),
+    Column("promised_date", String(10), nullable=False),  # the first promise; later ones are events
+    Column("created_by", Integer, ForeignKey("users.id", ondelete="SET NULL")),
+    TS("created_at", False),
+)
+
+# dispatch | payment | promise | cancel. ``n`` is the position in the order's history, so two people
+# saving at the same moment cannot both win.
+order_events = Table(
+    "order_events", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("order_id", Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False),
+    Column("n", Integer, nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("day", String(10), nullable=False),
+    Column("data", Text, nullable=False, server_default="{}"),
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="SET NULL")),
+    TS("created_at", False),
+    TS("undone_at"),
+    Column("undone_by", Integer, ForeignKey("users.id", ondelete="SET NULL")),
+    UniqueConstraint("order_id", "n"),
 )
 
 # A person asked for their data to be deleted. Only a keyed hash of the identifier is kept, so a later

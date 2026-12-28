@@ -1,4 +1,4 @@
-"""Finals API: ask-anything lookup, the daily money list, one-screen brief, visit plan, GST quotes,
+"""Finals API: ask-anything lookup, the daily money list, one-screen brief, visit plan, GST quotes, orders,
 website visits, source-outage test, hard benchmark and per-person privacy requests."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
-from .. import audit, benchmark, buying_stage, lookup, opportunities, outage, pins, privacy, prospecting, quotes, visit_plan, workflows
+from .. import audit, benchmark, buying_stage, lookup, opportunities, orders, outage, pins, privacy, prospecting, quotes, visit_plan, workflows
 from .. import database as db
 from ..gstin_utils import STATE_CODES
 from ..hashing import hash_ip
@@ -32,13 +32,14 @@ def _outcomes(conn: db.Conn) -> tuple[list[tuple[str, str]], set[tuple[int, str]
             done.append((play, r["status"]))
         latest[(int(r["account_id"]), play)] = r["status"]
     done += [(r["play"], r["status"]) for r in conn.execute("SELECT play, status FROM quotes WHERE status IN ('won','lost') AND play IS NOT NULL").fetchall()]
-    return done, {k for k, s in latest.items() if s in ("dismissed", "won", "lost")}, {k for k, s in latest.items() if s == "accepted"}
+    # a late order stays on the list until it is sent or gets a new date: nobody can hide it
+    return done, {k for k, s in latest.items() if s in ("dismissed", "won", "lost") and k[1] != "DELIVERY"}, {k for k, s in latest.items() if s == "accepted"}
 
 
 def _list(conn: db.Conn, user: User) -> tuple[Any, dict[str, Any]]:
     st = scoped_state(conn, user)
     done, hidden, working = _outcomes(conn)
-    return st, opportunities.money_list(st, quotes.load(conn, set(st.accounts)), done, hidden, working)
+    return st, opportunities.money_list(st, quotes.load(conn, set(st.accounts)), done, hidden, working, orders.load(conn, set(st.accounts)))
 
 
 # ============================================================================ ask anything
@@ -73,6 +74,8 @@ class PlayFeedback(BaseModel):
 def today_feedback(req: PlayFeedback, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
     if req.account_id not in scoped_state(conn, user).accounts:
         raise HTTPException(404, "Account not found")
+    if req.play == "DELIVERY" and req.status != "accepted":
+        raise HTTPException(400, "Send the goods or give a new date. That takes it off the list.")
     conn.execute("INSERT INTO signal_feedback(account_id, rule, status, note, outcome_value, evidence, user_id, created_at) VALUES (?,?,?,?,?,'[]',?,?)",
                  (req.account_id, f"PLAY:{req.play}", req.status, req.note, req.value, user.id, iso()))
     audit.record(conn, f"play.{req.status}", user, entity_type="account", entity_id=req.account_id, after={"play": req.play, "value": req.value}, reason=req.note, ip=client_ip(request), commit=False)
@@ -113,7 +116,8 @@ def snapshot(account_id: int, user: User = Depends(require("accounts:view")), co
         "open_tickets": [{"no": t["ticket_no"], "severity": t["severity"], "subject": t["subject"], "days": workflows.days_ago(t["date"]), "ev": t["ev"]} for t in open_t[:3]],
         "waiting": [{"no": r["rfq_no"], "status": r["status"], "days": workflows.days_ago(r["date"]), "value": r["est_value"], "ev": r["ev"]} for r in acc["rfqs"] if r["status"] in ("Open", "Quoted", "Abandoned BOM")][:3],
         "contacts": [{"name": c["name"], "title": c.get("title"), "email": c["email"], "ev": c["ev"]} for c in acc["contacts"][:3]], "news": acc["public_signals"][:2],
-        "quotes": [{"id": q["id"], "quote_no": q["quote_no"], "status": q["status"], "total": q["total"]} for q in qs[:3]],
+        "quotes": [{"id": q["id"], "quote_no": q["quote_no"], "status": q["status"], "total": q["total"]} for q in qs if not q["order_id"]][:3],
+        "orders": [{k: o[k] for k in ("id", "order_no", "status", "status_label", "qty", "pending", "late", "when", "promised_text")} for o in orders.load(conn, {account_id})[:3]],
     })
 
 
@@ -212,6 +216,7 @@ class QuoteRequest(BaseModel):
     contact: Optional[str] = Field(default=None, max_length=120)
     play: Optional[str] = Field(default=None, max_length=32)
     note: Optional[str] = Field(default=None, max_length=2000)
+    terms: str = Field(default=quotes.DEFAULT_TERMS, max_length=16)
 
 
 def _quote_parts(conn: db.Conn, user: User, req: QuoteRequest) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]]:
@@ -220,7 +225,7 @@ def _quote_parts(conn: db.Conn, user: User, req: QuoteRequest) -> tuple[dict[str
         raise HTTPException(404, "Account not found or outside your territory")
     try:
         bill, warn = quotes.bill_to(acc, req.gstin, req.delivery_state, req.contact)
-        return acc, quotes.compute([l.model_dump() for l in req.lines], req.delivery_state), bill, warn
+        return acc, quotes.compute([l.model_dump() for l in req.lines], req.delivery_state, req.terms), bill, warn
     except quotes.QuoteError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -234,7 +239,7 @@ def quote_options(account_id: int, user: User = Depends(require("accounts:view")
     act = next((i for i in money["items"] if i["account_id"] == account_id), None)
     return out(user, {"account_id": account_id, "name": acc["name"], "gstins": [{"gstin": b["gstin"], "state_code": b["state_code"], "state": b["state_name"]} for b in acc["gstin_branches"]],
                       "delivery_state": acc.get("state_code"), "contacts": [c["name"] for c in acc["contacts"]], "suggested": act["lines"] if act else [], "play": act["play"] if act else None,
-                      "states": [{"code": k, "name": v} for k, v in sorted(STATE_CODES.items(), key=lambda x: x[1]) if int(k) < 90], "catalog": quotes.price_list()})
+                      "states": [{"code": k, "name": v} for k, v in sorted(STATE_CODES.items(), key=lambda x: x[1]) if int(k) < 90], "catalog": quotes.price_list(), "terms": quotes.terms_list()})
 
 
 @router.post("/quotes/preview")
@@ -247,7 +252,7 @@ def quote_preview(req: QuoteRequest, user: User = Depends(require("accounts:view
 def quote_create(req: QuoteRequest, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
     acc, calc, bill, warn = _quote_parts(conn, user, req)
     q = quotes.create(conn, acc, calc, bill, user.id, req.play if req.play in opportunities.PLAYS else None, req.note)
-    audit.record(conn, "quote.created", user, entity_type="quote", entity_id=q["quote_no"], after={"account_id": acc["account_id"], "total": q["total"], "max_discount": q["max_discount"]}, ip=client_ip(request), commit=False)
+    audit.record(conn, "quote.created", user, entity_type="quote", entity_id=q["quote_no"], after={"account_id": acc["account_id"], "total": q["total"], "max_discount": q["max_discount"], "terms": q["terms_label"]}, ip=client_ip(request), commit=False)
     conn.commit()
     return {**q, "warnings": warn}
 
@@ -297,9 +302,134 @@ def quote_approve(qid: int, request: Request, user: User = Depends(require("quot
     if not q["needs_approval"] or q["status"] != "draft":
         raise HTTPException(400, "This quote does not need approval")
     conn.execute("UPDATE quotes SET approved_by = ? WHERE id = ?", (user.id, qid))
-    audit.record(conn, "quote.approved", user, entity_type="quote", entity_id=q["quote_no"], after={"max_discount": q["max_discount"]}, ip=client_ip(request), commit=False)
+    audit.record(conn, "quote.approved", user, entity_type="quote", entity_id=q["quote_no"], after={"max_discount": q["max_discount"], "terms": q["terms_label"]}, ip=client_ip(request), commit=False)
     conn.commit()
     return quotes.get(conn, qid)
+
+
+@router.post("/quotes/{qid}/proforma")
+def quote_proforma(qid: int, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    before = _quote_or_404(conn, user, qid)
+    try:
+        q = quotes.issue_proforma(conn, before)
+    except quotes.QuoteError as e:
+        raise HTTPException(400, str(e)) from e
+    if not before["proforma_no"]:
+        audit.record(conn, "proforma.issued", user, entity_type="quote", entity_id=q["quote_no"], after={"proforma_no": q["proforma_no"], "total": q["total"], "terms": q["terms_label"]}, ip=client_ip(request), commit=False)
+        conn.commit()
+    return q
+
+
+# ============================================================================ orders
+class OrderNew(BaseModel):
+    quote_id: int
+    promised_date: str = Field(max_length=10)
+    customer_po: Optional[str] = Field(default=None, max_length=64)
+
+
+class DispatchLine(BaseModel):
+    line: int = Field(ge=0, le=39)
+    qty: int = Field(ge=0, le=100_000)
+
+
+class Dispatch(BaseModel):
+    lines: list[DispatchLine] = Field(min_length=1, max_length=40)
+    day: Optional[str] = Field(default=None, max_length=10)
+    courier: Optional[str] = Field(default=None, max_length=60)
+    tracking: Optional[str] = Field(default=None, max_length=60)
+
+
+class Payment(BaseModel):
+    amount: float = Field(gt=0, le=1e10)
+    ref: Optional[str] = Field(default=None, max_length=60)
+
+
+class NewDate(BaseModel):
+    promised_date: str = Field(max_length=10)
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class Reason(BaseModel):
+    reason: str = Field(min_length=3, max_length=300)
+
+
+def _order_or_404(conn: db.Conn, user: User, oid: int) -> dict[str, Any]:
+    o = orders.get(conn, oid)
+    st = scoped_state(conn, user)
+    if not o or o["account_id"] not in st.accounts:
+        raise HTTPException(404, "Order not found")
+    return {**o, "account_name": st.accounts[o["account_id"]]["name"]}
+
+
+def _change(conn: db.Conn, user: User, request: Request, oid: int, action: str, fn: Any) -> dict[str, Any]:
+    """Run one change to an order, write it to the audit log, and return the order as it is now."""
+    before = _order_or_404(conn, user, oid)
+    try:
+        o, detail = fn(before)
+    except orders.OrderError as e:
+        raise HTTPException(409 if isinstance(e, orders.OrderClash) else 400, str(e)) from e
+    audit.record(conn, f"order.{action}", user, entity_type="order", entity_id=o["order_no"], after={"status": o["status"], "pending": o["pending"], "promised": o["promised_date"], "paid": o["money"]["paid"], **detail},
+                 ip=client_ip(request), commit=False)
+    conn.commit()
+    return {**o, "account_name": before["account_name"]}
+
+
+@router.get("/orders")
+def order_list(user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    st = scoped_state(conn, user)
+    rows = orders.load(conn, set(st.accounts))
+    for o in rows:
+        o["account_name"] = st.accounts[o["account_id"]]["name"]
+    waiting = [{"quote_id": q["id"], "quote_no": q["quote_no"], "account_name": st.accounts[q["account_id"]]["name"], "total": q["total"]} for q in quotes.load(conn, set(st.accounts)) if q["status"] == "won" and not q["order_id"]]
+    return out(user, {"items": rows, "summary": orders.summary(rows), "undated": waiting})
+
+
+@router.post("/orders")
+def order_create(req: OrderNew, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    q = _quote_or_404(conn, user, req.quote_id)
+    try:
+        o = orders.create(conn, q, req.promised_date, req.customer_po, user.id)
+    except orders.OrderError as e:
+        raise HTTPException(409 if isinstance(e, orders.OrderClash) else 400, str(e)) from e
+    audit.record(conn, "order.created", user, entity_type="order", entity_id=o["order_no"], after={"quote_no": q["quote_no"], "total": o["money"]["total"], "promised": o["promised_date"]}, ip=client_ip(request), commit=False)
+    conn.commit()
+    return o
+
+
+@router.get("/orders/{oid}")
+def order_get(oid: int, user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    return out(user, _order_or_404(conn, user, oid))
+
+
+@router.post("/orders/{oid}/dispatch")
+def order_dispatch(oid: int, req: Dispatch, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    qty: dict[int, int] = {}
+    for ln in req.lines:
+        qty[ln.line] = qty.get(ln.line, 0) + ln.qty
+    return _change(conn, user, request, oid, "dispatched", lambda o: (orders.dispatch(conn, o, qty, req.day, req.courier, req.tracking, user.id), {"sent": sum(qty.values()), "unpaid_before_dispatch": o["money"]["due"] if o["money"]["before_dispatch"] else 0}))
+
+
+@router.post("/orders/{oid}/payment")
+def order_payment(oid: int, req: Payment, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    return _change(conn, user, request, oid, "payment", lambda o: (orders.pay(conn, o, req.amount, req.ref, user.id), {"amount": req.amount}))
+
+
+@router.post("/orders/{oid}/date")
+def order_date(oid: int, req: NewDate, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    return _change(conn, user, request, oid, "date_moved", lambda o: (orders.promise(conn, o, req.promised_date, req.reason, user.id), {"from": o["promised_date"], "reason": req.reason}))
+
+
+@router.post("/orders/{oid}/cancel")
+def order_cancel(oid: int, req: Reason, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    return _change(conn, user, request, oid, "cancelled", lambda o: (orders.cancel(conn, o, req.reason, user.id), {"reason": req.reason}))
+
+
+@router.post("/orders/{oid}/undo")
+def order_undo(oid: int, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    def run(o: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        new, what = orders.undo(conn, o, user.id)
+        return new, {"undone": what}
+    return _change(conn, user, request, oid, "undone", run)
 
 
 # ============================================================================ website visits

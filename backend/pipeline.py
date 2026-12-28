@@ -376,7 +376,7 @@ def get_state(conn: db.Conn) -> State:
 RESET_TABLES = (
     "record_cluster", "import_rows", "sync_runs", "webhook_events", "news_items", "raw_records", "import_batches",
     "ground_truth_pairs", "gstin_checks", "pair_scores", "review_decisions", "account_assignments", "field_overrides",
-    "signal_feedback", "account_keys", "accounts", "promotions", "meta", "accounts_fts", "web_sessions", "quotes",
+    "signal_feedback", "account_keys", "accounts", "promotions", "meta", "accounts_fts", "web_sessions", "order_events", "orders", "quotes",
     "privacy_suppressions",
 )
 SOURCES = ("CRM_MASTER", "ERP_GST_INVOICE", "SUPPORT_TICKET", "WEB_RFQ", "PUBLIC_EVIDENCE")
@@ -398,7 +398,10 @@ def bootstrap(conn: db.Conn, force: bool = False, seed: bool | None = None) -> d
             seed_database(conn)
             db.set_meta(conn, "seeded_once", True)
             conn.commit()
-            return run_pipeline(conn)
+            metrics = run_pipeline(conn)
+            from .orders import seed_demo
+            seed_demo(conn, get_state(conn).accounts)
+            return metrics
         if db.get_meta(conn, "version") is None:
             return run_pipeline(conn)
         return db.get_meta(conn, "metrics", {})

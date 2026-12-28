@@ -1,5 +1,5 @@
 """One box that takes whatever the salesperson has: a half-remembered name, a GSTIN read over the phone,
-an e-mail, a phone number, a PIN or a plain question.
+an e-mail, a phone number, a PIN, an order number or a plain question.
 
 The answer is always one of three: ``found``, ``maybe`` (with the reason and what would settle it) or
 ``unknown`` (with what was checked). It never picks one company when the evidence fits several.
@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import confidence, pins
+from . import confidence, orders, pins
 from . import database as db
 from .entity_resolution import BLOCKED_DOMAINS, extract_domain, name_similarity, normalize_name, normalize_phone
 from .gstin_utils import state_name, validate_gstin
@@ -238,12 +238,25 @@ def _question(conn: db.Conn, state: State, q: str) -> dict[str, Any]:
     return _answer("company name", UNKNOWN, "We have no record of that company", [], [closest, "Company names, short names, contacts: none"], "Ask for the GSTIN or website, or add it as a new lead.")
 
 
+def _order(state: State, o: dict[str, Any], q: str) -> dict[str, Any]:
+    a = state.accounts[o["account_id"]]
+    if o["pending"]:
+        where = f"{o['pending']} of {o['qty']} items still to send, promised for {o['promised_text']}" + (f" ({o['when']})" if o["late"] else "")
+    else:
+        where = o["status_label"].lower() + (f" on {orders.day_text(o['last_sent'])}" if o["status"] == "sent" else "")
+    return _answer("order number" if q.upper() == o["order_no"] else "quote or purchase order number", FOUND, f"{o['order_no']}: {where}", [_hit(a, 0.98, [f"{q.upper()} is on this order"])],
+                   open={"to": f"/orders/{o['id']}", "label": "Open the order"})
+
+
 def ask(conn: db.Conn, state: State, full: State, q: str) -> dict[str, Any]:
     q = (q or "").strip()
     compact = re.sub(r"[\s\-.()]", "", q)
     up = compact.upper()
+    order = orders.find(conn, q) if 3 <= len(q) <= 64 and any(c.isdigit() for c in q) else None
     if not q:
         res = _answer("nothing", UNKNOWN, "Type a name, GSTIN, phone, e-mail, PIN or a question")
+    elif order and order["account_id"] in state.accounts:
+        res = _order(state, order, q)
     elif re.fullmatch(r"(EV|SRC)-?\d{1,6}", up):
         k = re.sub(r"^(EV|SRC)-?", r"\1-", up)
         rid = state.ev_index.get(k) or (k if k in state.records else None)
