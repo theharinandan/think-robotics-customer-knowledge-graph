@@ -11,6 +11,7 @@ import Ask from './views/Ask'
 import Meet from './views/Meet'
 import Plan from './views/Plan'
 import { QuoteList, QuoteNew, QuoteView } from './views/Quotes'
+import { OrderList, OrderView } from './views/Orders'
 import AccountBriefs from './views/AccountBriefs'
 import Territory from './views/Territory'
 import Leads from './views/Leads'
@@ -46,6 +47,7 @@ function Routes() {
   if (path.startsWith('/plan')) return <Plan />
   if (path.startsWith('/quotes/new')) return <QuoteNew key={search.get('account') ?? ''} />
   if (path.startsWith('/quotes')) return idIn(2) ? <QuoteView id={idIn(2)!} /> : <QuoteList />
+  if (path.startsWith('/orders')) return idIn(2) ? <OrderView key={path} id={idIn(2)!} /> : <OrderList />
   if (path.startsWith('/command')) return <CommandCenter />
   if (path.startsWith('/proof')) return <Proof />
   if (path.startsWith('/privacy')) return gate('privacy:manage', <Privacy />)

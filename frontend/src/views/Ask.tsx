@@ -6,7 +6,7 @@ import { inr } from '../lib/format'
 import { Link, useRouter } from '../lib/router'
 import { pc, type Answer, type Match } from '../lib/sales'
 
-const EXAMPLES = ['vaayu autonomus', 'procurement@gmail.com', '560190', 'jetson buyers in pune', 'Zomato']
+const EXAMPLES = ['vaayu autonomus', 'procurement@gmail.com', '560190', 'KIT/ROB/118', 'jetson buyers in pune', 'Zomato']
 
 function Row({ m }: { m: Match }) {
   return (
@@ -49,6 +49,7 @@ function Result({ q }: { q: string }) {
         ))}</ul>
       )}
       {d.matches.length > 0 && <ul className="mt-4 space-y-2">{d.matches.map((m) => <Row key={m.account_id} m={m} />)}</ul>}
+      {d.open && <Link to={d.open.to} className="btn-primary mt-3 px-3.5 py-2">{d.open.label}</Link>}
       {d.evidence && <p className="mt-3 text-[13.5px]">Open the record: <EvChip id={d.evidence} /></p>}
       {d.settle && <div className="mt-4 rounded-xl bg-blue-50 p-3.5 text-[14px] text-blue-950 dark:bg-blue-950/40 dark:text-blue-100"><strong className="font-semibold">Next step:</strong> {d.settle}</div>}
       {d.also && d.also.length > 0 && <p className="mt-4 text-[13.5px] text-slate-600 dark:text-slate-300">Or did you mean {d.also.map((a, i) => <span key={a.account_id}>{i > 0 && ' or '}<Link to={`/meet/${a.account_id}`} className="font-medium text-cobalt hover:underline dark:text-blue-300">{a.name}</Link></span>)}?</p>}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, FileText, MessageCircle, Receipt } from 'lucide-react'
+import { ChevronDown, FileText, MessageCircle, Receipt, Truck } from 'lucide-react'
 import { AskBox, MessageSheet, PlayBadge } from '../components/field'
 import { Empty, ErrorBox, EvList, Loading, cx } from '../components/ui'
 import { bumpData, post, useApi } from '../lib/api'
@@ -8,6 +8,8 @@ import { fmtDate, inr } from '../lib/format'
 import { Link } from '../lib/router'
 import { pc, type Action, type PlayStat, type Today as TodayData } from '../lib/sales'
 import { useUi } from '../lib/ui-store'
+
+const AT_RISK = ['FIX_FIRST', 'DELIVERY']
 
 function ActionCard({ a }: { a: Action }) {
   const [msg, setMsg] = useState(false)
@@ -35,21 +37,25 @@ function ActionCard({ a }: { a: Action }) {
           </button>
           {open && (
             <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-3 text-[13px] dark:bg-slate-800/60">
-              <p><span className="num">{inr(a.value)}</span> {a.play === 'FIX_FIRST' ? 'at risk' : 'order value'} × <span className="num">{pc(a.rate)}</span> win rate{a.sure < 1 && <> × <span className="num">{pc(a.sure)}</span> sure of the evidence</>} = <span className="num font-semibold">{inr(a.expected)}</span></p>
+              <p><span className="num">{inr(a.value)}</span> {AT_RISK.includes(a.play) ? 'at risk' : 'order value'} × <span className="num">{pc(a.rate)}</span> {AT_RISK.includes(a.play) ? 'chance of losing it' : 'win rate'}{a.sure < 1 && <> × <span className="num">{pc(a.sure)}</span> sure of the evidence</>} = <span className="num font-semibold">{inr(a.expected)}</span></p>
               {a.evidence.length > 0 && <p className="flex flex-wrap items-center gap-1.5">Proof <EvList ids={a.evidence} /></p>}
               {a.also.length > 0 && <p>Later: {a.also.map((x) => `${x.play_name.toLowerCase()} (${x.headline}, ${inr(x.expected)})`).join('; ')}</p>}
               {can('signals:act') && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {!a.working && <button className="btn" onClick={() => mark('accepted', 'Marked in progress')}>I am on it</button>}
-                  <button className="btn" onClick={() => mark('won', 'Won. The win rate has been updated.')}>Won</button>
-                  <button className="btn" onClick={() => mark('lost', 'Lost. The win rate has been updated.')}>Lost</button>
-                  <button className="btn" onClick={() => mark('dismissed', 'Hidden from your list')}>Not relevant</button>
+                  {a.play !== 'DELIVERY' && <>
+                    <button className="btn" onClick={() => mark('won', 'Won. The win rate has been updated.')}>Won</button>
+                    <button className="btn" onClick={() => mark('lost', 'Lost. The win rate has been updated.')}>Lost</button>
+                    <button className="btn" onClick={() => mark('dismissed', 'Hidden from your list')}>Not relevant</button>
+                  </>}
                 </div>
               )}
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            {quotable
+            {a.open
+              ? <><Link to={a.open.to} className="btn-primary px-3.5 py-2"><Truck className="h-4 w-4" />{a.open.label}</Link><button className="btn py-2" onClick={() => setMsg(true)}><MessageCircle className="h-4 w-4" />Message</button></>
+              : quotable
               ? <><Link to={`/quotes/new?account=${a.account_id}`} className="btn-primary px-3.5 py-2"><Receipt className="h-4 w-4" />Make quote</Link><button className="btn py-2" onClick={() => setMsg(true)}><MessageCircle className="h-4 w-4" />Message</button></>
               : <button className="btn-primary px-3.5 py-2" onClick={() => setMsg(true)}><MessageCircle className="h-4 w-4" />Message</button>}
             {a.kind === 'account' && <Link to={`/meet/${a.account_id}`} className="btn py-2"><FileText className="h-4 w-4" />Brief</Link>}

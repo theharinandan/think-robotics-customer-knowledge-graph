@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, MessageCircle, Receipt } from 'lucide-react'
+import { AlertTriangle, MessageCircle, Receipt, Truck } from 'lucide-react'
 import { LevelBadge, MessageSheet, Section } from '../components/field'
 import { Badge, ErrorBox, EvChip, EvList, Loading, cx } from '../components/ui'
 import { useApi } from '../lib/api'
@@ -49,7 +49,7 @@ export default function Meet({ id }: { id: number }) {
                 {d.stage.stage !== 'Unknown' && <div className="text-[13px] opacity-80">{d.stage.stage}</div>}
                 <div className="mt-0.5 text-[17px] font-semibold leading-snug">{risk ? 'Fix their problem before selling' : d.action?.headline ?? d.stage.do}</div>
               </div>
-              {d.action && <div className="shrink-0 text-right"><div className="num text-[17px] font-semibold">{inr(d.action.value)}</div><div className="text-[12px] opacity-80">{risk ? 'at risk' : 'order value'}</div></div>}
+              {d.action && <div className="shrink-0 text-right"><div className="num text-[17px] font-semibold">{inr(d.action.value)}</div><div className="text-[12px] opacity-80">{risk ? 'at risk' : d.action.play === 'DELIVERY' ? 'still to send' : 'order value'}</div></div>}
             </div>
             <p className="mt-2 text-[14px] leading-relaxed opacity-95">{d.action?.why[0] ?? d.stage.why}</p>
             <p className="mt-1 text-[13px] opacity-80">{d.stage.stage === 'Unknown' ? d.stage.do : `${d.stage.why}. ${d.stage.do}.`}</p>
@@ -64,6 +64,7 @@ export default function Meet({ id }: { id: number }) {
             <ul className="space-y-2 text-[14px] leading-relaxed">{d.ask.map((x) => <li key={x.text}>{x.text} <EvList ids={x.evidence} max={2} /></li>)}</ul>
           </Section>
           <Section title="Watch out">
+            {d.orders.filter((o) => o.late).map((o) => <p key={o.id} className="mb-1.5 flex gap-2 text-[14px] leading-relaxed"><Truck className="mt-1 h-4 w-4 shrink-0 text-alert" /><span><Link to={`/orders/${o.id}`} className="font-medium text-cobalt hover:underline dark:text-blue-300">{o.order_no}</Link> is {o.when}: {o.pending} of {o.qty} items still to send. Bring it up before they do.</span></p>)}
             <p className="flex gap-2 text-[14px] leading-relaxed">{d.open_tickets.length > 0 && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-alert" />}<span>{d.avoid.text} <EvList ids={d.avoid.evidence} max={2} /></span></p>
           </Section>
         </div>
@@ -83,6 +84,7 @@ export default function Meet({ id }: { id: number }) {
             {d.bought.length === 0 ? <p className="text-[14px] text-slate-500">Nothing yet.</p> : <ul className="space-y-1 text-[14px]">{d.bought.slice(0, 3).map((b) => <li key={b.sku} className="flex justify-between gap-2"><span className="min-w-0 truncate">{b.name}</span><span className="num shrink-0 text-slate-500">×{b.qty}</span></li>)}</ul>}
             {d.cycles[0] && <p className="mt-1.5 text-[13px] text-slate-600 dark:text-slate-300">Orders {d.cycles[0].name.split(' (')[0]} about every {d.cycles[0].gap} days. Next {d.cycles[0].due_in < 0 ? `was due ${-d.cycles[0].due_in} days ago` : `due in ${d.cycles[0].due_in} days`}.</p>}
             {d.waiting.map((w) => <p key={w.no} className="mt-1.5 text-[13px]"><Badge tone="cobalt">{w.status}</Badge> {w.no}, {inr(w.value)}, {ago(w.days)} <EvChip id={w.ev} /></p>)}
+            {d.orders.map((o) => <p key={o.id} className="mt-1.5 text-[13px]"><Link to={`/orders/${o.id}`} className="font-medium text-cobalt hover:underline dark:text-blue-300">{o.order_no}</Link> {o.pending ? `${o.pending} of ${o.qty} items still to send, promised for ${o.promised_text}` : o.status_label.toLowerCase()}</p>)}
             {d.quotes.map((q) => <p key={q.id} className="mt-1.5 text-[13px]"><Link to={`/quotes/${q.id}`} className="font-medium text-cobalt hover:underline dark:text-blue-300">{q.quote_no}</Link> {q.status}, {inr(q.total)}</p>)}
           </Section>
           <Section title="People">

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   Activity, BadgeCheck, Briefcase, ChevronLeft, ChevronRight, Command, FileUp, ListTodo, MapPin, Receipt, Scale, Search, UserX, FlaskConical, Gauge, History, KeyRound, LogOut, Map, Menu, Moon, Network,
-  Plug, RotateCcw, Settings, ShieldCheck, Sun, Target, UserCog, X, Zap, CheckCircle2, AlertTriangle, XCircle, PlayCircle,
+  Plug, RotateCcw, Settings, ShieldCheck, Sun, Target, UserCog, X, Zap, CheckCircle2, AlertTriangle, XCircle, PlayCircle, Truck,
 } from 'lucide-react'
 import { Link, useRouter } from '../lib/router'
 import { useUi } from '../lib/ui-store'
@@ -16,6 +16,7 @@ export const NAV: NavEntry[] = [
   { to: '/ask', label: 'Ask', icon: Search, perm: 'accounts:view', group: 'Sell' },
   { to: '/plan', label: 'Visit plan', icon: MapPin, perm: 'accounts:view', group: 'Sell' },
   { to: '/quotes', label: 'Quotes', icon: Receipt, perm: 'accounts:view', group: 'Sell' },
+  { to: '/orders', label: 'Orders', icon: Truck, perm: 'accounts:view', group: 'Sell' },
   { to: '/briefs', label: 'Accounts', icon: Briefcase, perm: 'accounts:view', group: 'Explore' },
   { to: '/territory', label: 'Territory', icon: Map, perm: 'accounts:view', group: 'Explore' },
   { to: '/leads', label: 'Find new customers', icon: Target, perm: 'accounts:view', group: 'Explore' },
@@ -174,6 +175,7 @@ const STEPS = [
   { to: '/ask?q=vaayu%20autonomus', title: 'Ask', text: 'A misspelt name still finds Vayu. Then try procurement@gmail.com: it refuses to guess.' },
   { to: '/meet/1', title: 'Meeting brief', text: 'One phone screen: what to say, what to avoid, how sure we are, each with its proof.' },
   { to: '/quotes/new?account=1', title: 'Quote', text: 'Items filled in, GST split worked out. Give 10% off and it asks for a manager.' },
+  { to: '/orders', title: 'Orders', text: 'What was sent, what is late, and a message that tells the customer before they have to ask.' },
   { to: '/territory?q=Karnataka%20and%20Pune%20accounts%20buying%20NVIDIA%20Jetson%20with%20spend%20%3E%205L', title: 'Territory', text: 'A plain question becomes filters you can edit.' },
   { to: '/leads', title: 'Find new customers', text: 'Paste a trade fair list. See who is already a customer, who is new and who to call first.' },
   { to: '/proof', title: 'Hard test', text: 'Pick any number, get 1,500 new messy records, see the score and every mistake.' },

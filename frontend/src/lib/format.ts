@@ -7,6 +7,9 @@ export function inr(v: number | null | undefined, compact = true): string {
   return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: n % 1 ? 2 : 0 })}`
 }
 
+/** Exact amount with paise, for anything that has to be paid. */
+export const money = (v: number) => `${v < 0 ? '−' : ''}₹${Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
 export function inrAxis(v: number): string {
   if (v >= 1e7) return `${(v / 1e7).toFixed(1)}Cr`
   if (v >= 1e5) return `${(v / 1e5).toFixed(0)}L`
