@@ -11,6 +11,7 @@ and PII masking.
 """
 from __future__ import annotations
 
+import os
 import base64
 import hashlib
 import hmac
@@ -62,6 +63,7 @@ PERMISSIONS: dict[str, str] = {
     "accounts:edit": "Correct golden-record fields, promote prospects",
     "signals:act": "Accept, dismiss and record outcomes of signals",
     "records:import": "Import files and run ingestion",
+    "data:replace": "Replace the loaded data with a new file",
     "connectors:manage": "Manage connectors, webhooks and news sources",
     "merges:approve": "Approve, reject, split and revoke matches",
     "audit:view": "View audit history and data lineage",
@@ -74,7 +76,7 @@ PERMISSIONS: dict[str, str] = {
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "super_admin": set(PERMISSIONS),
-    "sales_manager": {"accounts:view", "accounts:edit", "signals:act", "records:import", "audit:view", "data:export", "quotes:approve", "privacy:manage"},
+    "sales_manager": {"accounts:view", "accounts:edit", "signals:act", "records:import", "data:replace", "audit:view", "data:export", "quotes:approve", "privacy:manage"},
     "sales_rep": {"accounts:view", "signals:act"},
     "data_reviewer": {"accounts:view", "accounts:edit", "records:import", "merges:approve", "audit:view"},
     "analyst": {"accounts:view", "audit:view", "data:export"},
@@ -285,6 +287,8 @@ def get_conn():
 
 
 def client_ip(request: Request) -> str:
+    if os.environ.get("VERCEL") and (real := request.headers.get("x-real-ip")):
+        return real  # Vercel sets this itself and overwrites what a visitor sends
     return request.client.host if request.client else "unknown"
 
 
@@ -344,6 +348,7 @@ def mask_phone(p: str | None) -> str | None:
 
 _EMAIL_KEYS = {"email"}
 _PHONE_KEYS = {"phone"}
+_CONTACT_ID = re.compile(r"contact:[^\s@]+@[\w.]+(?:-[\w]+)*[\w.]*")
 
 
 def mask_pii(obj: Any) -> Any:
@@ -360,6 +365,8 @@ def mask_pii(obj: Any) -> Any:
         return out
     if isinstance(obj, list):
         return [mask_pii(x) for x in obj]
+    if isinstance(obj, str) and "contact:" in obj:  # graph node and edge ids are built from the address
+        return _CONTACT_ID.sub(lambda m: "contact:" + sha256(m[0])[:12], obj)
     return obj
 
 

@@ -30,7 +30,7 @@ export function daysAgo(d: string | null | undefined, ref = '2026-12-06'): numbe
 }
 
 export const SOURCE_LABEL: Record<string, string> = {
-  ERP_GST_INVOICE: 'ERP · GST Invoice', CRM_MASTER: 'CRM Master', SUPPORT_TICKET: 'Support Ticket', WEB_RFQ: 'Web RFQ', PUBLIC_EVIDENCE: 'Public Evidence',
+  ERP_GST_INVOICE: 'Invoice', CRM_MASTER: 'Customer list', SUPPORT_TICKET: 'Support ticket', WEB_RFQ: 'Website enquiry', PUBLIC_EVIDENCE: 'Public information',
 }
 
 export const SOURCE_TONE: Record<string, string> = {

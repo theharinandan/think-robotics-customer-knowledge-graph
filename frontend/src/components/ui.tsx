@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertTriangle, BadgeCheck, Loader2, ShieldCheck, X } from 'lucide-react'
 import { useUi } from '../lib/ui-store'
 import { SOURCE_LABEL, SOURCE_TONE } from '../lib/format'
@@ -176,7 +177,7 @@ export function Modal({ open, title, onClose, children, footer, wide }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
   if (!open) return null
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-900/40 p-4" onMouseDown={onClose}>
       <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}
         className={cx('card w-full max-h-[90vh] overflow-y-auto shadow-xl', wide ? 'max-w-3xl' : 'max-w-md')} onMouseDown={(e) => e.stopPropagation()}>
@@ -187,8 +188,8 @@ export function Modal({ open, title, onClose, children, footer, wide }: {
         <div className="p-4">{children}</div>
         {footer && <div className="flex justify-end gap-2 border-t border-hairline px-4 py-3 dark:border-slate-800">{footer}</div>}
       </div>
-    </div>
-  )
+    </div>,
+    document.body)
 }
 
 /** Confirmation with an optional mandatory reason (recorded in the audit log). */

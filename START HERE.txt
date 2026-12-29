@@ -1,0 +1,27 @@
+SUTRA by Team Matrix: how to run it on Windows
+
+1. Right-click the zip and choose Extract All. Open the new SUTRA folder.
+2. You need Python 3.12, 3.13 or 3.14 (64-bit). If you do not have it, get it from
+   https://www.python.org/downloads/ and tick "Add python.exe to PATH" in the installer.
+3. Double-click run.bat. If Windows says "Windows protected your PC", click More info, then Run anyway.
+   The first start takes a minute or two. It does not need internet.
+4. Your browser opens at http://127.0.0.1:8000
+
+Sign in:   manager@sutra.local
+Password:  SutraDemo2026
+
+Other sample users (same password): rep.south, rep.west, reviewer, analyst and admin, all @sutra.local
+Use your own data: open "Upload data" and choose an Excel file. To try it, download a file on that page:
+"Sample 12 months (synthetic)" shows every screen, "Sample month (synthetic)" also has new customers to call.
+
+ON YOUR PHONE: connect the phone and this computer to the same Wi-Fi (or your phone's hotspot),
+double-click run-on-phone.bat instead of run.bat, and type the address it shows into the phone's browser.
+
+To stop:       close the black window.
+To start over: open "Upload data", keep "Replace the data that is there" and choose a file.
+Port 8000 busy: open a command prompt in this folder, type  set PORT=8010  and then  run.bat
+
+Mac or Linux: open a terminal in this folder and run  bash run.sh  (needs internet the first time).
+All customers and invoices that come with the app are made up. The news in Project Radar is real and needs internet.
+Read docs\SUTRA_Guide.pdf first: which algorithm does what, how to demo, how to put it online, and answers for judges.
+Then docs\SUTRA_Manual.pdf: every screen in detail, the method behind each number, why that method, and judge questions.

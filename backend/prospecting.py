@@ -13,7 +13,7 @@ from .entity_resolution import BLOCKED_DOMAINS, CITY_ALIASES, different_business
 from .gstin_utils import STATE_CODES, validate_gstin
 from .importer import SYNONYMS, STATE_BY_NAME, ImportError_, _norm_header, parse_file
 from .pipeline import State
-from .seed_data import CATALOG
+from .dataset import CATALOG
 from .workflows import days_ago, inr
 
 MAX_ROWS = 1000
@@ -39,7 +39,7 @@ WANTS: list[tuple[str, str]] = [
     ("SVC-3DP-BATCH", r"3d.?print"), ("SVC-PCB-STACK", r"\bpcbs?\b"), ("SVC-BUILDBOX", r"\blab setup|turnkey|kits? for (students|school|lab)"), ("SVC-BULK-SOURCING", r"bulk sourc|sourcing contract"),
 ]
 MONEY = r"funding|raised|series [a-d]\b|seed round|grant|tender|expan|new (plant|lab|facility|campus)|hiring|budget"
-WHY = {"EXACT_VALID_GSTIN": "same GSTIN", "SAME_PAN_MULTI_STATE": "same PAN, another state", "CORPORATE_DOMAIN": "same e-mail domain", "SAME_PERSONAL_EMAIL": "same e-mail address",
+WHY = {"SAME_PAN_RULE": "same PAN", "EXACT_VALID_GSTIN": "same GSTIN", "SAME_PAN_MULTI_STATE": "same PAN, another state", "CORPORATE_DOMAIN": "same e-mail domain", "SAME_PERSONAL_EMAIL": "same e-mail address",
        "NAME_SIMILARITY": "similar name", "DIRECT_PHONE": "same phone", "CITY_PIN_PROXIMITY": "same area", "ONLY_CANDIDATE": "same name in the same state, and nobody else fits",
        "SAME_NAME_UNCLEAR": "same name, but nothing else to prove it", "CONFLICTING_VALID_PAN": "looks alike, but the GSTIN belongs to a different company", "DIFFERENT_BUSINESS_WORD": "different kind of business in the name"}
 
@@ -303,7 +303,7 @@ def check(state: State, visible: State, rows: list[dict[str, str]], decisions: l
 
     def reasons(ps: list[dict[str, Any]]) -> str:
         best = max(ps, key=lambda p: p["score"], default=None)
-        return ", ".join(dict.fromkeys(WHY[r["signal"]] for r in best["reasons"] if r["signal"] in WHY)) if best else ""
+        return ", ".join(dict.fromkeys(WHY.get(r["signal"]) or r["detail"][0].lower() + r["detail"][1:] for r in best["reasons"] if r["signal"] in WHY or r["signal"].startswith("SENZING"))) if best else ""
 
     def account(aid: int) -> dict[str, Any]:
         a = visible.accounts.get(aid)
@@ -328,7 +328,7 @@ def check(state: State, visible: State, rows: list[dict[str, str]], decisions: l
             row = int(head.split("-")[1])
             items.append({**base, "status": "repeat", "same_as": row, "why": [f"Same company as row {row}"]})
             continue
-        maybe = [p for p in pairs[rid] if p["other"] in state.account_of and p["band"] in ("review", "conflict")]
+        maybe = [p for p in pairs[rid] if p["other"] in state.account_of and p["band"] in ("apart", "conflict")]
         rated = _rate(visible, merged[rid], prof)
         for m in sorted((m for m, h in first_of.items() if h == rid and m != rid)):  # a repeat may hold the phone or e-mail that this row lacks
             base["given"] = {**{k: v for k, v in rows[int(m.split("-")[1]) - 1].items() if v}, **base["given"]}

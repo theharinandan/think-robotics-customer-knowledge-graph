@@ -26,7 +26,7 @@ _SUBMITTED = {"WEB_RFQ", "SUPPORT_TICKET"}  # forms a person fills in: the phone
 PLACES: list[tuple[str, str, tuple[str, ...], str]] = [
     ("import_rows", "id", ("raw", "normalized", "errors", "warnings"), "Uploaded file rows"),
     ("webhook_events", "id", ("payload", "error"), "Webhook deliveries"),
-    ("web_sessions", "id", ("email",), "Website visits"),
+    ("web_sessions", "id", ("email", "searches"), "Website visits"),
     ("quotes", "id", ("bill_to", "note"), "Quotes"),
     ("news_items", "id", ("title", "summary", "match_detail"), "News items"),
     ("field_overrides", "id", ("value", "previous_value", "reason"), "Manual corrections"),

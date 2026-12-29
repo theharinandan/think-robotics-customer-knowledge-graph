@@ -264,6 +264,7 @@ edges{node{id name createdAt updatedAt email phone displayFinancialStatus
 totalPriceSet{shopMoney{amount currencyCode}}
 customer{id displayName email phone}
 billingAddress{company name city province provinceCode zip phone address1}
+shippingAddress{city provinceCode zip address1}
 lineItems(first:50){edges{node{sku name quantity originalTotalSet{shopMoney{amount}}}}}}}
 pageInfo{hasNextPage endCursor}}}"""
 
@@ -322,6 +323,10 @@ def map_shopify(cfg: dict[str, Any], source: str, n: dict[str, Any]) -> dict[str
                            "amount": float(dig(n, "totalPriceSet.shopMoney.amount") or 0),
                            "currency": dig(n, "totalPriceSet.shopMoney.currencyCode"),
                            "payment_status": (n.get("displayFinancialStatus") or "").title() or "Unknown"}}
+        ship = n.get("shippingAddress") or {}
+        if ship:
+            rec["payload"]["ship_to"] = {"city": ship.get("city"), "area": ship.get("address1"), "pin": ship.get("zip"),
+                                         "state_code": IN_PROVINCE_TO_GST.get((ship.get("provinceCode") or "").upper())}
     else:
         addr = n.get("defaultAddress") or {}
         rec = {"source": "CRM_MASTER", "_external_id": n.get("id"), "name": addr.get("company") or n.get("displayName"),

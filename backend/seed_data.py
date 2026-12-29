@@ -32,24 +32,25 @@ def _reference_date() -> date:
 REFERENCE_DATE = _reference_date()
 
 # ----------------------------------------------------------------------------- catalog
+# "hsn": the 4-digit HSN heading (SAC for services) that looks closest. Demo values: an accountant has to confirm them.
 CATALOG: dict[str, dict[str, Any]] = {
-    "JETSON-ORIN-NANO-SUPER": {"name": "NVIDIA Jetson Orin Nano Super Developer Kit", "price": 24999.0, "category": "Edge AI Compute"},
-    "JETSON-ORIN-NX-16": {"name": "NVIDIA Jetson Orin NX 16GB Production Module", "price": 68500.0, "category": "Edge AI Compute"},
-    "JETSON-AGX-ORIN-64": {"name": "NVIDIA Jetson AGX Orin 64GB Developer Kit", "price": 198000.0, "category": "Edge AI Compute"},
-    "SIMA-DEVKIT-3": {"name": "SiMa DevKit 3.0 Edge AI Kit", "price": 89000.0, "category": "Edge AI Compute"},
-    "RPI5-8G-IND": {"name": "Raspberry Pi 5 8GB Industrial Kit", "price": 9200.0, "category": "Dev Boards & Displays"},
-    "ESP32-S3-AI-MIC": {"name": "ESP32-S3 AI Dual-Mic Development Board", "price": 2450.0, "category": "Dev Boards & Displays"},
-    "WS-071-DUAL-EYE-LCD": {"name": "Waveshare 0.71inch Double Eye Round LCD Display Module", "price": 1849.99, "category": "Dev Boards & Displays"},
-    "COBOT-6DOF-KIT": {"name": "6-DOF Collaborative Robotic Arm (Cobot) Kit", "price": 345000.0, "category": "Robotic Arms"},
-    "LIDAR-SS-2D3D": {"name": "2D/3D Industrial Solid-State LiDAR Sensor", "price": 42500.0, "category": "Vision & LiDAR"},
-    "ARDUCAM-STEREO-IND": {"name": "Arducam Industrial Stereo Camera Kit", "price": 18900.0, "category": "Vision & LiDAR"},
-    "TR-0615-BLDC-4PK": {"name": "ThinkRobotics 0615 Brushless Motor Pack of 4", "price": 689.99, "category": "Drones & Motors"},
-    "DRONE-SURVEY-KIT": {"name": "Autonomous Survey Drone Frame & Avionics Kit", "price": 78000.0, "category": "Drones & Motors"},
-    "YIHUA-938D": {"name": "YIHUA 938D Portable Tweezers Soldering Station", "price": 11500.0, "category": "Tools & Soldering"},
-    "SVC-3DP-BATCH": {"name": "3D Printing Service — Industrial Batch", "price": 35000.0, "category": "Fabrication Services"},
-    "SVC-PCB-STACK": {"name": "PCB Stack Fabrication & Assembly Service", "price": 52000.0, "category": "Fabrication Services"},
-    "SVC-BUILDBOX": {"name": "Build Box Custom Turnkey Kit Service", "price": 95000.0, "category": "Sourcing & Turnkey"},
-    "SVC-BULK-SOURCING": {"name": "Component & Machinery Bulk Sourcing Contract", "price": 180000.0, "category": "Sourcing & Turnkey"},
+    "JETSON-ORIN-NANO-SUPER": {"name": "NVIDIA Jetson Orin Nano Super Developer Kit", "price": 24999.0, "category": "Edge AI Compute", "hsn": "8471"},
+    "JETSON-ORIN-NX-16": {"name": "NVIDIA Jetson Orin NX 16GB Production Module", "price": 68500.0, "category": "Edge AI Compute", "hsn": "8471"},
+    "JETSON-AGX-ORIN-64": {"name": "NVIDIA Jetson AGX Orin 64GB Developer Kit", "price": 198000.0, "category": "Edge AI Compute", "hsn": "8471"},
+    "SIMA-DEVKIT-3": {"name": "SiMa DevKit 3.0 Edge AI Kit", "price": 89000.0, "category": "Edge AI Compute", "hsn": "8471"},
+    "RPI5-8G-IND": {"name": "Raspberry Pi 5 8GB Industrial Kit", "price": 9200.0, "category": "Dev Boards & Displays", "hsn": "8471"},
+    "ESP32-S3-AI-MIC": {"name": "ESP32-S3 AI Dual-Mic Development Board", "price": 2450.0, "category": "Dev Boards & Displays", "hsn": "8543"},
+    "WS-071-DUAL-EYE-LCD": {"name": "Waveshare 0.71inch Double Eye Round LCD Display Module", "price": 1849.99, "category": "Dev Boards & Displays", "hsn": "8524"},
+    "COBOT-6DOF-KIT": {"name": "6-DOF Collaborative Robotic Arm (Cobot) Kit", "price": 345000.0, "category": "Robotic Arms", "hsn": "8428"},
+    "LIDAR-SS-2D3D": {"name": "2D/3D Industrial Solid-State LiDAR Sensor", "price": 42500.0, "category": "Vision & LiDAR", "hsn": "9015"},
+    "ARDUCAM-STEREO-IND": {"name": "Arducam Industrial Stereo Camera Kit", "price": 18900.0, "category": "Vision & LiDAR", "hsn": "8525"},
+    "TR-0615-BLDC-4PK": {"name": "ThinkRobotics 0615 Brushless Motor Pack of 4", "price": 689.99, "category": "Drones & Motors", "hsn": "8501"},
+    "DRONE-SURVEY-KIT": {"name": "Autonomous Survey Drone Frame & Avionics Kit", "price": 78000.0, "category": "Drones & Motors", "hsn": "8806"},
+    "YIHUA-938D": {"name": "YIHUA 938D Portable Tweezers Soldering Station", "price": 11500.0, "category": "Tools & Soldering", "hsn": "8515"},
+    "SVC-3DP-BATCH": {"name": "3D Printing Service — Industrial Batch", "price": 35000.0, "category": "Fabrication Services", "hsn": "9988"},
+    "SVC-PCB-STACK": {"name": "PCB Stack Fabrication & Assembly Service", "price": 52000.0, "category": "Fabrication Services", "hsn": "9988"},
+    "SVC-BUILDBOX": {"name": "Build Box Custom Turnkey Kit Service", "price": 95000.0, "category": "Sourcing & Turnkey", "hsn": "9988"},
+    "SVC-BULK-SOURCING": {"name": "Component & Machinery Bulk Sourcing Contract", "price": 180000.0, "category": "Sourcing & Turnkey", "hsn": "9985"},
 }
 
 # Current list prices where they differ from the price on past invoices. Read from public product pages
@@ -240,6 +241,37 @@ def _conflict_pack(meta: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         # nobody we know: has to stay unknown
         rfq(7, "X02", "Om Sai Enterprises", "PUN-BHO", 3, "RPI5-8G-IND", 25, email="omsai.ent@rediffmail.com", phone="+91 70000 00999"),
     ]
+
+
+def _import_records(meta: dict[str, dict[str, Any]], asked: set[str]) -> list[dict[str, Any]]:
+    """Invented customs entries for customers with no other news or enquiry, and for one company that is not a customer yet."""
+    goods = [("LIDAR-SS-2D3D", "solid-state LiDAR sensors", 40), ("COBOT-6DOF-KIT", "robotic arms (6-DOF)", 6), ("JETSON-ORIN-NX-16", "Jetson Orin NX modules", 60),
+             ("TR-0615-BLDC-4PK", "brushless motor packs", 500), ("ARDUCAM-STEREO-IND", "stereo camera kits", 35)]
+    quiet = [(k, brand, hub, meta[k]["domain"]) for k, _, brand, _, hub, _, _, flags in ACCOUNTS if k not in asked and not set(flags) & {"funding", "hiring", "grant", "tender"}]
+    who = quiet[1:13:3] + [(k, name, hub, domain) for k, name, _, hub, domain, _ in PROSPECTS[-1:]]
+    out = []
+    for i, ((key, name, hub, domain), (sku, words, qty)) in enumerate(zip(who, goods)):
+        h, d = HUBS[hub], (SYNTHETIC_REFERENCE_DATE - timedelta(days=9 + 13 * i)).isoformat()
+        out.append({"source": "PUBLIC_EVIDENCE", "entity_label": key, "name": name, "website": domain, "city": h["city"], "area": h["area"], "state_code": h["state"], "pin": h["pin"], "event_date": d,
+                    "payload": {"kind": "Import", "title": f"{name} imports {qty} {words}", "excerpt": f"Customs entry: {qty} units of {words}, HSN {CATALOG[sku]['hsn']}, supplier outside India.",
+                                "confidence": 0.78, "url": f"https://signals.synthetic-demo.example/import/{_slug(name)}-{d}"}})
+    return out
+
+
+def _add_order_details(records: list[dict[str, Any]]) -> None:
+    """HSN on every invoice line, and separate billing and delivery addresses. Own random stream, so nothing else in the dataset moves."""
+    rng = random.Random(SEED + 2)
+    sites: dict[str, list[str]] = {}
+    for r in records:
+        if r["source"] != "ERP_GST_INVOICE":
+            continue
+        p = r["payload"]
+        p["lines"] = [{**ln, "hsn": CATALOG[ln["sku"]]["hsn"]} for ln in p["lines"]]
+        p["bill_to"] = {k: r[k] for k in ("city", "area", "state_code", "pin")}
+        near = [k for k, h in HUBS.items() if h["state"] == r["state_code"] and h["pin"] != r["pin"]]
+        mine = sites.setdefault(f"{r['entity_label']}/{r['state_code']}", rng.sample(near, min(len(near), rng.choice([0, 1, 1, 2]))))
+        h = HUBS[rng.choice(mine)] if mine and rng.random() < 0.6 else None
+        p["ship_to"] = {"city": h["city"], "area": h["area"], "state_code": h["state"], "pin": h["pin"]} if h else dict(p["bill_to"])
 
 
 def generate(rng: random.Random | None = None) -> dict[str, Any]:
@@ -488,6 +520,13 @@ def generate(rng: random.Random | None = None) -> dict[str, Any]:
         records.append({**blank, **rec})
         rid_of[oi] = f"SRC-{seq:04d}"
         out.append({**records[oi], "record_id": rid_of[oi], "seq": seq})
+
+    for rec in _import_records(entity_meta, {r["entity_label"] for r in records if r["source"] == "WEB_RFQ"}):
+        oi, seq = len(records), len(records) + 1
+        records.append({**blank, **rec})
+        rid_of[oi] = f"SRC-{seq:04d}"
+        out.append({**records[oi], "record_id": rid_of[oi], "seq": seq})
+    _add_order_details(out)
 
     # ---------------- ground truth pairs
     by_entity: dict[str, list[str]] = {}

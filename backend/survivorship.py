@@ -4,23 +4,24 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from . import confidence
-from .entity_resolution import normalize_name
+from .entity_resolution import name_similarity, normalize_name
 from .gstin_utils import decode_pan_status, state_name
-from .seed_data import REFERENCE_DATE
+from .dataset import today
 
 SOURCE_TRUST = {"ERP_GST_INVOICE": 5, "CRM_MASTER": 4, "SUPPORT_TICKET": 3, "WEB_RFQ": 2, "PUBLIC_EVIDENCE": 1}
 # Field-level trust override: CRM is the system of record for HQ address & account vertical.
 LOCATION_TRUST = {"CRM_MASTER": 5, "ERP_GST_INVOICE": 4, "SUPPORT_TICKET": 3, "WEB_RFQ": 2, "PUBLIC_EVIDENCE": 1}
 
+SHORT = {"uav", "amr", "iit", "nit", "iiit", "pcb", "cnc", "ai", "iot", "it", "llp", "ev", "cad", "rf"}
 FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], dict[str, int]]] = [
-    ("legal_name", "Legal Name", lambda r: r.get("name"), SOURCE_TRUST),
-    ("primary_email_domain", "Primary Email Domain", lambda r: r["_domain"], SOURCE_TRUST),
-    ("phone", "Primary Phone", lambda r: r["_phone"], LOCATION_TRUST),
-    ("city", "HQ City", lambda r: r.get("city"), LOCATION_TRUST),
-    ("area", "HQ Hub / Area", lambda r: r.get("area"), LOCATION_TRUST),
-    ("pin", "HQ PIN Code", lambda r: r.get("pin"), LOCATION_TRUST),
-    ("state_code", "HQ State Code", lambda r: r.get("state_code"), LOCATION_TRUST),
-    ("vertical", "Industry Vertical", lambda r: r.get("vertical"), LOCATION_TRUST),
+    ("legal_name", "Name", lambda r: r.get("name"), SOURCE_TRUST),
+    ("primary_email_domain", "E-mail domain", lambda r: r["_domain"], SOURCE_TRUST),
+    ("phone", "Phone", lambda r: r["_phone"], LOCATION_TRUST),
+    ("city", "City", lambda r: r.get("city"), LOCATION_TRUST),
+    ("area", "Area", lambda r: r.get("area"), LOCATION_TRUST),
+    ("pin", "PIN code", lambda r: r.get("pin"), LOCATION_TRUST),
+    ("state_code", "State", lambda r: r.get("state_code"), LOCATION_TRUST),
+    ("vertical", "Industry", lambda r: r.get("vertical"), LOCATION_TRUST),
     ("website", "Website", lambda r: r.get("website"), LOCATION_TRUST),
 ]
 
@@ -66,11 +67,21 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
         lineage[key]["distinct_values"] = len({norm(v) for _, v in cands})
         # Agreement between independent systems raises confidence; contradiction and age lower it.
         lineage[key].update(confidence.fact(key, val, [{"value": v, "source": e["source"], "observed": e.get("event_date")}
-                                                       for e, v in cands], REFERENCE_DATE))
+                                                       for e, v in cands], today()))
 
     # display name: the non-uppercase spelling that normalizes to the golden legal name
     legal = golden.get("legal_name") or (records[0].get("name") if records else "")
     target = normalize_name(legal)
+    # one invoice typed "Vikraamaditya" does not rename a company every other record calls "Vikramaditya"
+    ways: dict[tuple[str, ...], list[int]] = {}
+    for e in enriched:
+        w = ways.setdefault(tuple(normalize_name(e.get("name"))), [0, 0])
+        w[0] += 1
+        w[1] = max(w[1], SOURCE_TRUST.get(e["source"], 0))
+    usual = max(ways, key=lambda k: (*ways[k], k)) if ways else ()
+    if usual and ways[usual][0] >= 2 * ways.get(tuple(target), [0])[0] and len(usual) == len(target) and all(name_similarity(a, b) >= 0.6 for a, b in zip(usual, target)):
+        target = list(usual)
+        legal = max((e for e in enriched if normalize_name(e.get("name")) == target), key=lambda e: _rank(e, SOURCE_TRUST))["name"]
     display = None
     for e in sorted(enriched, key=lambda x: _rank(x, SOURCE_TRUST), reverse=True):
         n = e.get("name") or ""
@@ -79,6 +90,8 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
             break
     if not display:
         display = " ".join(w if len(w) <= 3 and w.isupper() and w not in ("PVT",) else w.capitalize() for w in legal.split())
+    elif display.islower():
+        display = " ".join(w.upper() if w in SHORT else w if w in ("of", "and", "for", "the") else w.capitalize() for w in display.split())
     golden["display_name"] = display.replace("Private Limited", "Pvt. Ltd.")
 
     # GSTIN branches (only checksum-valid GSTINs) and PAN
@@ -98,7 +111,7 @@ def build_golden(records: list[dict[str, Any]], features: dict[str, dict[str, An
     golden["entity_type"] = decode_pan_status(pan) if pan else None
     if pan:
         src = sorted(branches.values(), key=lambda b: b["record_ids"][0])[0]
-        lineage["pan"] = {"field": "pan", "label": "PAN (embedded in GSTIN)", "golden_value": pan,
+        lineage["pan"] = {"field": "pan", "label": "PAN (part of the GSTIN)", "golden_value": pan,
                           "winning_source": "ERP_GST_INVOICE", "source_record_id": src["record_ids"][0],
                           "updated_at": None, "trust_rank": 5, "rule": "Derived from checksum-valid GSTIN characters 3-12",
                           "confidence": 0.98, "level": "Confirmed", "unknown": 0.02, "agree": ["ERP_GST_INVOICE"], "disagree": [],

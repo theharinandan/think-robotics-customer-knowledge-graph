@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .. import audit
+from .. import audit, dataset
 from .. import database as db
 from .. import graph_engine, opportunities, workflows
 from ..config import get_settings
@@ -116,8 +116,8 @@ def status(user: User = Depends(require("accounts:view")), conn: db.Conn = Depen
         "SELECT origin, COUNT(*) AS n FROM raw_records GROUP BY origin").fetchall()}
     return {"status": "ok", "version": st.version, "raw_records": len(st.records), "accounts": len(st.active_accounts()),
             "over_merged_clusters": st.metrics.get("over_merged_clusters"), "badge": HONESTY_BADGE,
-            "data_origins": origins, "synthetic_only": set(origins) <= {"synthetic"}, "demo": get_settings().demo_mode,
-            "database": conn.dialect, "time": datetime.now().isoformat(timespec="seconds")}
+            "data_origins": origins, "synthetic_only": set(origins) <= {"synthetic"}, "demo": get_settings().demo_mode, "as_of": dataset.today().isoformat(),
+            "last_update": db.get_meta(conn, "last_update"), "database": conn.dialect, "time": datetime.now().isoformat(timespec="seconds")}
 
 
 @router.get("/dashboard")
@@ -134,7 +134,7 @@ def dashboard(user: User = Depends(require("accounts:view")), conn: db.Conn = De
             "SELECT origin, COUNT(*) AS n FROM raw_records GROUP BY origin").fetchall()},
     }
     res["data_quality"] = {
-        "invalid_gstins": len(st.invalid_gstins), "pending_review": st.metrics.get("pending_review_pairs", 0),
+        "invalid_gstins": len(st.invalid_gstins), "self_decided": st.metrics.get("self_decided_joined", 0) + st.metrics.get("self_decided_apart", 0),
         "unresolved_fragments": st.metrics.get("unresolved_fragments", 0),
         "conflicting_fields": sum(1 for a in st.active_accounts() for v in a["lineage"].values() if v.get("conflict")),
     }
@@ -397,7 +397,7 @@ def signal_feedback(req: FeedbackRequest, request: Request, user: User = Depends
     acc = st.accounts.get(req.account_id)
     if not acc:
         raise HTTPException(404, "Account not found")
-    sig = next((s for s in workflows.account_signals(acc) if s["rule"] == req.rule), None)
+    sig = next((s for s in workflows.account_signals(acc, st.graph) if s["rule"] == req.rule), None)
     if not sig and req.status in ("accepted", "dismissed"):
         raise HTTPException(404, "No such signal is currently active for this account")
     evidence = (sig or {}).get("trigger_evidence", [])
@@ -420,6 +420,15 @@ def graph_overview(user: User = Depends(require("accounts:view")), conn: db.Conn
 @router.get("/graph/ego/{account_id}")
 def graph_ego(account_id: int, user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
     res = graph_engine.ego_graph(scoped_state(conn, user), account_id)
+    if not res:
+        raise HTTPException(404, "Account not in graph")
+    return out(user, res)
+
+
+@router.get("/graph/customer/{account_id}")
+def graph_customer(account_id: int, user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    """One customer as a few branches: the phone-sized view of the graph."""
+    res = graph_engine.customer_map(scoped_state(conn, user), account_id)
     if not res:
         raise HTTPException(404, "Account not in graph")
     return out(user, res)
@@ -524,12 +533,14 @@ def _rec_summary(st: State, rid: str) -> dict[str, Any]:
 def resolution_queue(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
                      user: User = Depends(require("audit:view")), conn: db.Conn = Depends(get_conn)):
     st = get_state(conn)
-    items = []
-    for p in st.pairs:
-        if p["band"] != "review" or p["status"] != "system":
+    items, seen = [], set()
+    for p in st.pairs:  # unclear pairs SUTRA decided itself, one per pair of companies
+        if p["status"] != "system" or not p["reasons"] or p["reasons"][-1]["signal"] != "DECIDED":
             continue
-        if st.account_of.get(p["rec_a"]) == st.account_of.get(p["rec_b"]):
+        where = frozenset((st.account_of.get(p["rec_a"]), st.account_of.get(p["rec_b"])))
+        if p["band"] == "apart" and where in seen:
             continue
+        seen.add(where)
         items.append({**p, "a": _rec_summary(st, p["rec_a"]), "b": _rec_summary(st, p["rec_b"])})
     decided = [p for p in st.pairs if p["status"] in ("approved", "rejected", "split")]
     conflicts = [{**p, "a": _rec_summary(st, p["rec_a"]), "b": _rec_summary(st, p["rec_b"])}
@@ -538,7 +549,7 @@ def resolution_queue(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1
                         "LEFT JOIN users u ON u.id = d.user_id LEFT JOIN users r ON r.id = d.revoked_by "
                         "ORDER BY d.id DESC LIMIT 100").fetchall()
     start = (page - 1) * page_size
-    return out(user, {"pending": items[start:start + page_size], "pending_total": len(items), "page": page,
+    return out(user, {"automatic": items[start:start + page_size], "automatic_total": len(items), "page": page,
                       "decided": decided, "conflicts": conflicts, "history": [dict(r) for r in rows]})
 
 
@@ -720,7 +731,7 @@ def _evaluate_config(conn: db.Conn, cfg: dict[str, float] | None) -> dict[str, A
                 "precision": round(tp / (tp + fp), 4) if tp + fp else None, "recall": round(tp / (tp + fn), 4) if tp + fn else None}
     return {"config": res["config"], "synthetic_ground_truth": synthetic, "reviewer_decisions": reviewed,
             "auto_pairs": sum(1 for p in res["pairs"] if p["band"] == "auto"),
-            "review_pairs": sum(1 for p in res["pairs"] if p["band"] == "review"),
+            "review_pairs": sum(1 for p in res["pairs"] if p["band"] == "apart"),
             "note": "Synthetic ground truth measures the demo dataset only. Reviewer decisions are the real-world yardstick; "
                     "collect at least a few hundred before trusting a change."}
 
@@ -728,7 +739,7 @@ def _evaluate_config(conn: db.Conn, cfg: dict[str, float] | None) -> dict[str, A
 @router.get("/admin/er-config")
 def get_er_config(user: User = Depends(require("audit:view")), conn: db.Conn = Depends(get_conn)):
     from ..entity_resolution import CONFIG_BOUNDS, DEFAULT_CONFIG, effective_config
-    return {"active": effective_config(db.get_meta(conn, "er_config", None)), "defaults": DEFAULT_CONFIG, "bounds": CONFIG_BOUNDS}
+    return {"engine": (db.get_meta(conn, "metrics", {}) or {}).get("engine"), "active": effective_config(db.get_meta(conn, "er_config", None)), "defaults": DEFAULT_CONFIG, "bounds": CONFIG_BOUNDS}
 
 
 @router.post("/admin/er-config/evaluate")

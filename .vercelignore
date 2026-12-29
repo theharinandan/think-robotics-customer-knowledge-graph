@@ -1,0 +1,10 @@
+wheels
+backups
+release
+docs
+data
+.venv
+frontend/node_modules
+backend/tests
+*.db
+.env*

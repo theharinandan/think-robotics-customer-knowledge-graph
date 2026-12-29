@@ -32,7 +32,9 @@ CITY_DISTRICTS = {
     "bengaluru": ("bengaluru",), "bangalore": ("bengaluru",), "gurugram": ("gurugram", "gurgaon"), "gurgaon": ("gurugram", "gurgaon"),
     "noida": ("gautam buddha nagar",), "greater noida": ("gautam buddha nagar",), "new delhi": ("delhi", "new delhi"),
     "delhi": ("delhi", "new delhi"), "hyderabad": ("hyderabad", "medchal", "ranga reddy", "rangareddy", "k v rangareddy"),
-    "mumbai": ("mumbai",), "chennai": ("chennai",), "pune": ("pune",),
+    "mumbai": ("mumbai",), "navi mumbai": ("raigarh", "thane"), "chennai": ("chennai",), "pune": ("pune",), "ahmedabad": ("ahmadabad", "ahmedabad"), "kochi": ("ernakulam",), "kolkata": ("kolkata",),
+    "coimbatore": ("coimbatore",), "mysuru": ("mysore", "mysuru"), "mangaluru": ("dakshina kannada",), "hubballi": ("dharwad",), "belagavi": ("belagavi", "belgaum"), "vadodara": ("vadodara",),
+    "visakhapatnam": ("visakhapatnam",), "thiruvananthapuram": ("thiruvananthapuram",), "tiruchirappalli": ("tiruchirappalli",), "prayagraj": ("prayagraj", "allahabad"), "chandigarh": ("chandigarh",),
 }
 
 
@@ -71,6 +73,26 @@ def _in_city(d: dict[str, Any], city: str | None) -> bool:
     names = CITY_DISTRICTS.get(c, (c,))
     dist = _norm(d.get("district")) + " " + _norm(d.get("state") if c in ("delhi", "new delhi") else "")
     return any(n in dist for n in names)
+
+
+@lru_cache(maxsize=1)
+def _city_states() -> dict[str, str]:
+    seen: dict[str, set[str]] = {}
+    for d in directory().values():
+        if d["district"] and d["state_code"]:
+            seen.setdefault(_norm(d["district"]), set()).add(d["state_code"])
+    out = {c: next(iter(s)) for c, s in seen.items() if len(s) == 1}
+    for city, names in CITY_DISTRICTS.items():
+        codes = {out[n] for n in names if n in out}
+        if len(codes) == 1:
+            out[city] = codes.pop()
+    return out
+
+
+def state_of(pin: str | None, city: str | None) -> str | None:
+    """The state a PIN or a city is in, for a record that does not say. None when a name exists in two states."""
+    d = lookup(pin)
+    return (d["state_code"] if d else None) or _city_states().get(_norm(city))
 
 
 def region_guess(pin: str) -> dict[str, Any] | None:

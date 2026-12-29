@@ -16,7 +16,8 @@ from urllib.parse import quote as urlquote
 
 from . import buying_stage
 from .pipeline import State
-from .seed_data import CATALOG, REFERENCE_DATE, list_price
+from .dataset import CATALOG, list_price, today
+from .knowledge import KnowledgeGraph
 from .workflows import account_signals, days_ago, discover_leads, inr
 
 PRIOR_WEIGHT = 10
@@ -82,7 +83,7 @@ def _short(name: str) -> str:
 
 
 def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[dict[str, Any]],
-               whitespace: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+               whitespace: dict[str, Any] | None, kg: KnowledgeGraph) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
 
     def add(play: str, value: float, urgency: float, headline: str, why: list[str], ev: list[str], lines: list[dict[str, Any]] = (), sure: float = 1.0) -> None:
@@ -137,16 +138,18 @@ def candidates(acc: dict[str, Any], visits: list[dict[str, Any]], quotes: list[d
     if overdue:
         add("COLLECT", sum(i["amount"] for i in overdue), 1.0, f"{len(overdue)} overdue invoice{'s' if len(overdue) > 1 else ''}",
             [f"{i['invoice_no']}: {inr(i['amount'])}, {days_ago(i['date'])} days old" for i in overdue[:2]], [i["ev"] for i in overdue])
-    recent = [v for v in visits if days_ago(v["started_at"]) <= 14 and v["items"]]
+    recent = [v for v in visits if days_ago(v["started_at"]) <= 14 and v["items"] and all(i["sku"] in CATALOG for i in v["items"])]
     if recent:
         v = max(recent, key=lambda x: (x["cart_value"], x["started_at"]))
         i = max(v["items"], key=lambda x: x["seconds"])
-        qty = max(1, round(v["cart_value"] / CATALOG[i["sku"]]["price"])) if v["cart_value"] else 1
+        qty = max(1, round(v["cart_value"] / (CATALOG[i["sku"]]["price"] or 1))) if v["cart_value"] else 1
         ln = [_line(i["sku"], qty)]
         d = days_ago(v["started_at"])
         add("BROWSING", _worth(ln), (1.5 if v["cart_value"] else 1.0) * (1.2 if d <= 3 else 1.0), _short(CATALOG[i["sku"]]["name"]),
-            [f"Looked at it {i['views']} time{'s' if i['views'] > 1 else ''} {'today' if d == 0 else f'{d} day' + ('s' if d > 1 else '') + ' ago'}" + (f", {inr(v['cart_value'])} left in the cart" if v["cart_value"] else ""), v["reason"]], [], ln, v["confidence"])
-    for s in account_signals(acc)[:1]:
+            [f"Looked at it {i['views']} time{'s' if i['views'] > 1 else ''} {'today' if d == 0 else f'{d} day' + ('s' if d > 1 else '') + ' ago'}" + (f", {inr(v['cart_value'])} left in the cart" if v["cart_value"] else ""), *([f'Searched for "{v["searches"][0]}"'] if v.get("searches") else []), v["reason"]], [], ln, v["confidence"])
+    sig = next(iter(account_signals(acc, kg)), None)
+    same = sig and sig["rule"] == "PEER_PATTERN" and whitespace and sig["recommended"][0]["category"] == whitespace.get("category")
+    for s in [sig] if sig and not same else []:  # the same idea is not listed twice
         lines = [_line(r["sku"], 1) for r in s["recommended"][:2]]
         add("NEXT_NEED", s["est_value"], 1.2 if s["urgency"].startswith("Imm") else 1.0 if s["urgency"].startswith("Near") else 0.7, _short(s["recommended"][0]["name"]), [s["rationale"]], s["trigger_evidence"], lines, s["confidence"])
     if n and days_ago(acc["last_order_date"]) > 180:
@@ -218,16 +221,12 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
     q_by: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for q in quotes:
         q_by[q["account_id"]].append(q)
-    v_by: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for v in state.sessions:
-        if v["account_id"]:
-            v_by[v["account_id"]].append(v)
     leads = discover_leads(state)
     ws = {l["account_id"]: l for l in leads["whitespace"]}
     items: list[dict[str, Any]] = []
-    for acc in state.active_accounts():
+    for acc in state.graph.accounts():
         aid = acc["account_id"]
-        cs = candidates(acc, v_by[aid], q_by[aid], ws.get(aid))
+        cs = candidates(acc, acc["visits"], q_by[aid], ws.get(aid), state.graph)
         for c in cs:
             r = rt[c["play"]]["rate"]
             c["rate"] = r
@@ -240,7 +239,7 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
         who = acc["contacts"][0]["name"] if acc["contacts"] else None
         items.append({**best, "id": f"{aid}:{best['play']}", "account_id": aid, "name": acc["name"], "kind": "account", "vertical": acc["vertical"], "area": acc.get("area"),
                       "city": acc.get("city"), "pin": acc.get("pin"), "health": acc["health"], "contact": who, "play_name": PLAYS[best["play"]]["name"], "go": PLAYS[best["play"]]["go"],
-                      "working": (aid, best["play"]) in worked, "stage": buying_stage.infer(acc, v_by[aid], q_by[aid]), "identity": acc["identity"]["level"],
+                      "working": (aid, best["play"]) in worked, "stage": buying_stage.infer(acc, acc["visits"], q_by[aid]), "identity": acc["identity"]["level"],
                       "also": [{"play": c["play"], "play_name": PLAYS[c["play"]]["name"], "headline": c["headline"], "expected": c["expected"]} for c in cs[1:4]],
                       "message": message(best["play"], acc, best, who)})
     for l in leads["prospects"]:
@@ -263,7 +262,7 @@ def money_list(state: State, quotes: list[dict[str, Any]], outcomes: list[tuple[
         b = by.setdefault(i["play"], {"play": i["play"], "name": i["play_name"], "about": PLAYS[i["play"]]["about"], "count": 0, "value": 0.0, "expected": 0.0, **rt[i["play"]]})
         b["count"] += 1; b["value"] += i["value"]; b["expected"] += i["expected"]
     top = items[:10]
-    return {"as_of": REFERENCE_DATE.isoformat(), "items": items, "plays": sorted(by.values(), key=lambda b: -b["expected"]), "rates": rt, "prior_weight": PRIOR_WEIGHT,
+    return {"as_of": today().isoformat(), "items": items, "plays": sorted(by.values(), key=lambda b: -b["expected"]), "rates": rt, "prior_weight": PRIOR_WEIGHT,
             "summary": {"actions": len(items), "expected_total": round(sum(i["expected"] for i in items), 2), "expected_top10": round(sum(i["expected"] for i in top), 2),
                         "value_top10": round(sum(i["value"] for i in top), 2), "stuck": sum(1 for i in items if i["play"] == "FIX_FIRST"),
                         "stuck_value": round(sum(i["value"] for i in items if i["play"] == "FIX_FIRST"), 2)}}

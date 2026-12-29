@@ -10,6 +10,8 @@ from backend.gstin_utils import (HONESTY_BADGE, corrupt_gstin, decode_pan_status
                                  is_valid_gstin, make_gstin, validate_gstin)
 from backend.seed_data import generate
 
+from .conftest import with_senzing
+
 FIXTURES = ["27AAPFU0939F1ZV", "27AAACR5055K1Z7", "07AAGCM2868D1ZG", "33AAACC1206D1ZN", "37AAACI1681G2ZN", "35AAACI1681G1ZS"]
 
 
@@ -185,7 +187,7 @@ def test_health_and_metrics(client):
     assert m["pairwise_precision"] >= 0.95 and m["pairwise_recall"] >= 0.90
     assert m["resolved_accounts"] == 48 and m["prospects"] == 12
     assert m["flagged_invalid_gstins"] >= 4
-    assert m["pending_review_pairs"] >= 1
+    assert m["pending_review_pairs"] == 0
 
 
 def _all_evidence_resolvable(client, ids):
@@ -282,24 +284,29 @@ def test_spa_404_for_unknown_api(client):
 # ----------------------------------------------------------------------------- governance & ingestion
 def test_review_approve_reject_split_roundtrip(client):
     client.post("/api/admin/reset")
-    q = client.get("/api/resolution/queue").json()["pending"]
-    assert q
+    q = [p for p in client.get("/api/resolution/queue").json()["automatic"] if p["band"] == "auto"]
     before = client.get("/api/resolution/metrics").json()
     item = q[0]
-    r = client.post("/api/resolution/approve", json={"rec_a": item["rec_a"], "rec_b": item["rec_b"]}).json()
-    after = r["metrics"]
+    pair = {"rec_a": item["rec_a"], "rec_b": item["rec_b"]}
+    r = client.post("/api/resolution/reject", json=pair).json()  # a person corrects an automatic join
+    assert r["accounts"][item["rec_a"]] != r["accounts"][item["rec_b"]]
+    assert r["metrics"]["pairwise_recall"] < before["pairwise_recall"] and r["metrics"]["pending_review_pairs"] == 0
+    r = client.post("/api/resolution/approve", json=pair).json()
     assert r["accounts"][item["rec_a"]] == r["accounts"][item["rec_b"]]
-    assert after["pending_review_pairs"] == before["pending_review_pairs"] - 1
-    assert after["pairwise_recall"] > before["pairwise_recall"]
-    assert after["over_merged_clusters"] == 0
-    item2 = q[1]
-    r2 = client.post("/api/resolution/reject", json={"rec_a": item2["rec_a"], "rec_b": item2["rec_b"]}).json()
-    assert r2["accounts"][item2["rec_a"]] != r2["accounts"][item2["rec_b"]]
-    assert r2["metrics"]["pending_review_pairs"] == after["pending_review_pairs"] - 1
-    # split the newly approved record back out
+    assert r["metrics"]["pairwise_recall"] == before["pairwise_recall"] and r["metrics"]["over_merged_clusters"] == 0
     s = client.post("/api/resolution/split", json={"record_id": item["rec_b"] if item["b"]["source"] == "WEB_RFQ" else item["rec_a"]}).json()
     assert s["ok"] and s["metrics"]["over_merged_clusters"] == 0
-    assert s["metrics"]["pairwise_recall"] < after["pairwise_recall"]
+    assert s["metrics"]["pairwise_recall"] < before["pairwise_recall"]
+    client.post("/api/admin/reset")
+
+
+def test_the_bigger_part_keeps_the_number(client):
+    client.post("/api/admin/reset")
+    a = client.get("/api/briefs/1").json()["account"]
+    client.post("/api/resolution/split", json={"record_id": "SRC-0162"})  # the oldest CRM record, which gave the customer its number
+    b = client.get("/api/briefs/1").json()["account"]
+    # the bare "Vaayu Autonomus" enquiry leaves too: with two companies of that name, nothing says whose it is
+    assert b["name"] == a["name"] and len(a["record_ids"]) - 2 <= len(b["record_ids"]) < len(a["record_ids"])
     client.post("/api/admin/reset")
 
 

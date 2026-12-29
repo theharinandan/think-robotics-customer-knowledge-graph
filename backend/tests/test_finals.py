@@ -11,6 +11,8 @@ from backend import database as db
 from backend.entity_resolution import different_business, fold_name, name_similarity, resolve
 from backend.gstin_utils import make_gstin
 
+from .conftest import with_senzing
+
 
 @pytest.fixture(scope="module")
 def bench():
@@ -82,13 +84,14 @@ def test_agent_phone_never_joins_companies():
     assert len(resolve(recs)["clusters"]) == 4
 
 
-def test_same_name_different_pan_never_merges_and_unclear_goes_to_a_person():
+def test_same_name_different_pan_never_merges_and_unclear_is_kept_apart():
     a = _rec(1, "Shree Ganesh Engineering", gstin=make_gstin("27", "ABCCG1234K", "1"))
     b = _rec(2, "Shri Ganesh Engg", gstin=make_gstin("27", "XYZCG9876L", "1"))
     c = _rec(3, "Shree Ganesh Engineering", phone="9822011111")
     res = resolve([a, b, c])
     assert len(res["clusters"]) == 3
-    assert any(p["band"] == "review" and "T3" in (p["rec_a"], p["rec_b"]) for p in res["pairs"])
+    assert any(p["band"] == "apart" and "T3" in (p["rec_a"], p["rec_b"]) and p["reasons"][-1]["detail"].startswith("Kept apart: ") for p in res["pairs"])
+    assert not any(p["band"] == "review" for p in res["pairs"])
 
 
 def test_lone_fragment_joins_the_only_company_it_fits():
@@ -99,7 +102,7 @@ def test_lone_fragment_joins_the_only_company_it_fits():
 # ---------------------------------------------------------------- demo data
 def test_conflict_pack_behaves(fresh):
     st = fresh.get("/api/resolution/metrics").json()
-    assert st["over_merged_clusters"] == 0 and st["pending_review_pairs"] == 3
+    assert st["over_merged_clusters"] == 0 and st["pending_review_pairs"] == 0 and st["self_decided_joined"] + st["self_decided_apart"] == 4
     ids = {json.loads(p)["rfq"]: a for p, a in _rfq_accounts().items()}
     vayu = ask(fresh, "vayu")["matches"][0]["account_id"]
     assert ids["RFQ-9504"] == vayu and ids["RFQ-9505"] == vayu
@@ -116,6 +119,48 @@ def _rfq_accounts():
 
 
 # ---------------------------------------------------------------- ask anything
+@pytest.mark.parametrize("name", ["Tata Motors", "tata motors", "Tata Motors Pvt Ltd", "Tata Motors in Pune", "find Tata Motors", "Hero Motors", "Bosch Automation", "ideaForge Drones",
+                                  "Addverb Automation", "Mahindra Tools", "Mahindra Robotics", "Bangalore Robotics Pvt Ltd"])
+def test_a_company_we_do_not_know_is_unknown_even_if_its_name_has_a_product_in_it(fresh, name):
+    r = ask(fresh, name)
+    assert r["status"] == "unknown" and r["matches"] == [] and r["read_as"] == "company name"
+
+
+@pytest.mark.parametrize("name", ["Garuda Aerospace", "Medical Devices India", "Pune Vision Systems"])
+def test_a_partly_matching_name_is_never_called_found(fresh, name):
+    assert ask(fresh, name)["status"] == "maybe"
+
+
+@pytest.mark.parametrize("q", ["Pune drones", "medical robotics", "who buys lidar", "drones in Pune", "Karnataka lidar", "customers in Pune buying motors", "jetson nano pune"])
+def test_searches_are_still_searches(fresh, q):
+    r = ask(fresh, q)
+    assert r["read_as"] == "question" and r["status"] == "found"
+
+
+def test_misspelt_city_in_the_ask_box(fresh):
+    r = ask(fresh, "customers in bangalor buying lidar")
+    assert r["status"] == "found" and "Bengaluru" in r["headline"] and r["matches"] and {m["city"] for m in r["matches"]} == {"Bengaluru"}
+    assert ask(fresh, "bangalor")["status"] == "maybe"  # one word could also be a company
+    assert ask(fresh, "Delphi Automation")["status"] == "unknown"
+    out = ask(fresh, "lidar customers not in Bangalore")
+    assert out["matches"] and "Bengaluru" not in {m["city"] for m in out["matches"]}
+
+
+def test_every_customer_is_found_by_name(fresh):
+    from backend import database as db, lookup
+    from backend.pipeline import get_state
+    conn = db.connect()
+    try:
+        st = get_state(conn)
+        for a in st.accounts.values():
+            if a["kind"] != "unresolved":
+                for n in (a["name"], a["name"].replace("Pvt. Ltd.", "").strip().lower()):
+                    r = lookup.ask(conn, st, st, n)
+                    assert r["status"] == "found" and r["matches"][0]["account_id"] == a["account_id"], n
+    finally:
+        conn.close()
+
+
 def test_ask_finds_by_every_identifier(fresh):
     a = fresh.get("/api/briefs/1").json()
     g, dom = a["gstin_branches"][0]["gstin"], a["account"]["domain"]
@@ -283,7 +328,10 @@ def test_erase_person_everywhere_and_keep_the_company(fresh):
     assert r["verified"] and r["remaining"] == 0 and r["left_in_audit"] == 0
     after = fresh.get("/api/briefs/1").json()
     assert after["account"]["name"] == b["account"]["name"] and after["account"]["lifetime_revenue"] == b["account"]["lifetime_revenue"]
-    assert after["account"]["domain"] == b["account"]["domain"] and after["account"]["record_ids"] == b["account"]["record_ids"]
+    assert after["account"]["domain"] == b["account"]["domain"]
+    # A record that was joined only through the deleted e-mail address loses that evidence, so it stands alone again.
+    gone = set(b["account"]["record_ids"]) - set(after["account"]["record_ids"])
+    assert set(after["account"]["record_ids"]) <= set(b["account"]["record_ids"]) and gone <= {"SRC-0162"}
     assert who not in json.dumps(after) and name not in json.dumps(after["contacts"])
     assert fresh.get("/api/resolution/metrics").json()["over_merged_clusters"] == 0
     # nothing about them survives in any table, and the audit trail is still intact
@@ -326,7 +374,7 @@ def test_migration_up_and_down(tmp_path, monkeypatch):
     alembic("upgrade", "head")
     new = {"web_sessions", "quotes", "privacy_suppressions"}
     assert new <= tables() and "accounts_fts" in tables()
-    alembic("downgrade", "-1")
+    alembic("downgrade", "0001")
     assert not (new & tables()) and "accounts_fts" in tables()
     alembic("upgrade", "head")
     assert new <= tables()

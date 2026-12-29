@@ -13,7 +13,7 @@ from typing import Any
 from . import database as db
 from .config import get_settings
 from .gstin_utils import STATE_CODES, state_name, validate_gstin
-from .seed_data import CATALOG, LIST_PRICES, list_price
+from .dataset import CATALOG, list_price
 from .security import iso
 
 GST_RATE = 18.0
@@ -30,7 +30,7 @@ def _r(x: Decimal) -> Decimal:
 
 def price_list() -> list[dict[str, Any]]:
     return [{"sku": k, "name": c["name"], "category": c["category"], "unit_price": list_price(k),
-             "price_from": "thinkrobotics.com, 24 Dec 2026" if k in LIST_PRICES else "demo price"} for k, c in CATALOG.items()]
+             "price_from": "thinkrobotics.com, 24 Dec 2026" if c.get("list") else "from your invoices"} for k, c in CATALOG.items()]
 
 
 def compute(lines: list[dict[str, Any]], delivery_state: str) -> dict[str, Any]:

@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
-from .. import audit, benchmark, buying_stage, lookup, opportunities, outage, pins, privacy, prospecting, quotes, visit_plan, workflows
+from .. import audit, benchmark, buying_stage, confidence, lookup, opportunities, outage, pins, privacy, prospecting, quotes, radar, senzing_engine, simulation, visit_plan, web_sessions, workflows
 from .. import database as db
 from ..gstin_utils import STATE_CODES
 from ..hashing import hash_ip
 from ..importer import ImportError_
 from ..pipeline import SOURCES, get_state, ingest_records, load_decisions, run_pipeline
-from ..seed_data import CATALOG
+from ..dataset import CATALOG
 from ..security import User, account_visible, client_ip, get_conn, iso, limiter, require
 from .core import out, scoped_state
 
@@ -44,7 +44,7 @@ def _list(conn: db.Conn, user: User) -> tuple[Any, dict[str, Any]]:
 # ============================================================================ ask anything
 @router.get("/ask")
 def ask(q: str = Query(default="", max_length=300), user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
-    return out(user, lookup.ask(conn, scoped_state(conn, user), get_state(conn), q))
+    return out(user, lookup.ask(conn, scoped_state(conn, user), get_state(conn), q, today=lambda: _list(conn, user)[1]["items"]))
 
 
 @router.get("/pins/{pin}")
@@ -86,10 +86,10 @@ def today_feedback(req: PlayFeedback, request: Request, user: User = Depends(req
 def snapshot(account_id: int, user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
     """Everything a salesperson needs standing at the customer's gate. One screen, each line with its proof."""
     st, money = _list(conn, user)
-    acc = st.accounts.get(account_id)
+    acc = st.graph.account(account_id)
     if not acc:
         raise HTTPException(404, "Account not found or outside your territory")
-    visits = st.visits(account_id)
+    visits = acc["visits"]
     qs = quotes.load(conn, {account_id})
     act = next((i for i in money["items"] if i["account_id"] == account_id), None)
     brief = workflows.account_brief(st, account_id)
@@ -108,7 +108,8 @@ def snapshot(account_id: int, user: User = Depends(require("accounts:view")), co
         "identity": acc["identity"], "pin_check": acc["pin_check"], "pin_issues": acc["pin_issues"], "unknown": acc["unknown_fields"], "stage": buying_stage.infer(acc, visits, qs), "action": act,
         "say": brief["meeting_prep"]["opening_hook"], "ask": brief["meeting_prep"]["discovery_questions"][:2], "avoid": risk, "facts": facts,
         "browsing": [{"when": v["started_at"], "days": workflows.days_ago(v["started_at"]), "device": v["device"], "items": [{**i, "name": CATALOG[i["sku"]]["name"]} for i in v["items"] if i["sku"] in CATALOG],
-                      "cart_value": v["cart_value"], "confidence": v["confidence"], "reason": v["reason"]} for v in visits[:4]],
+                      "cart_value": v["cart_value"], "confidence": v["confidence"], "reason": v["reason"], "searches": v["searches"], "browser": v["user_agent"]} for v in visits[:4]],
+        "delivers_to": acc["ship_to_sites"][:4],
         "bought": [{"sku": s["sku"], "name": s["name"], "qty": s["qty"], "orders": s["orders"], "ev": s["evidence"][-1]} for s in acc["skus"][:4]], "cycles": opportunities.reorder_cycles(acc)[:3],
         "open_tickets": [{"no": t["ticket_no"], "severity": t["severity"], "subject": t["subject"], "days": workflows.days_ago(t["date"]), "ev": t["ev"]} for t in open_t[:3]],
         "waiting": [{"no": r["rfq_no"], "status": r["status"], "days": workflows.days_ago(r["date"]), "value": r["est_value"], "ev": r["ev"]} for r in acc["rfqs"] if r["status"] in ("Open", "Quoted", "Abandoned BOM")][:3],
@@ -170,15 +171,73 @@ def leads_save(req: SaveLeads, request: Request, user: User = Depends(require("s
     saved = ingest_records(conn, prospecting.to_records(new, req.list_name.strip()), "list")
     audit.record(conn, "leads.list_saved", user, entity_type="list", after={"list": req.list_name, "records": [s["record_id"] for s in saved]}, ip=client_ip(request))
     run_pipeline(conn)
+    return {"saved": len(saved), "left_out": len(req.rows) - len(saved), "outside_territory": _keep_mine(conn, user, request, saved, "leads they brought")}
+
+
+def _keep_mine(conn: db.Conn, user: User, request: Request, saved: list[dict[str, Any]], why: str) -> int:
     st, ids = get_state(conn), {x["record_id"] for x in saved}
     accs = {st.account_of[r] for r in ids if r in st.account_of}
     # Whoever brought the lead keeps it, even outside their usual area. Only companies made of these rows alone, so this never opens someone else's customer.
     kept = sorted(a for a in accs if not account_visible(user, st.accounts[a]) and set(st.accounts[a]["record_ids"]) <= ids)
     if kept:
         conn.executemany("INSERT INTO account_assignments(user_id, account_id, assigned_at, assigned_by) VALUES (?,?,?,?)", [(user.id, a, iso(), user.id) for a in kept])
-        audit.record(conn, "user.assignments_changed", user, entity_type="user", entity_id=user.id, after={"added": kept, "why": "leads they brought"}, ip=client_ip(request))
+        audit.record(conn, "user.assignments_changed", user, entity_type="user", entity_id=user.id, after={"added": kept, "why": why}, ip=client_ip(request))
         conn.commit()
-    return {"saved": len(saved), "left_out": len(req.rows) - len(saved), "outside_territory": len(kept)}
+    return len(kept)
+
+
+# ============================================================================ project radar
+class TenderText(BaseModel):
+    text: str = Field(min_length=20, max_length=radar.MAX_TEXT)
+
+
+def _who(conn: db.Conn, user: User, t: dict[str, Any]) -> dict[str, Any] | None:
+    """The organisation, looked up by the same engine that matches customers."""
+    return _check_rows(conn, user, [radar.row(t)])["items"][0] if t["org"] else None
+
+
+@router.get("/radar/sample")
+def radar_sample(_user: User = Depends(require("accounts:view"))):
+    return {"text": radar.SAMPLE}
+
+
+@router.post("/radar/read")
+def radar_read(req: TenderText, user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    """Read a tender: who it is, what they need, what they already have. Nothing is saved."""
+    if not limiter.hit(f"radar:{user.id}", 30):
+        raise HTTPException(429, "Too many tenders in a minute. Wait a little.")
+    t, st = radar.read(req.text), scoped_state(conn, user)
+    x = _who(conn, user, t)
+    known = x if x and x["status"] in ("customer", "known") else None
+    acc = st.accounts.get(known["account"]["account_id"]) if known and known["account"]["account_id"] else None
+    done = radar.saved_as(st, req.text)
+    who = None if not x else {"status": x["status"], "why": x["why"][:3], "account": x.get("account"), "introducer": x.get("introducer"), "vertical": (acc or x).get("vertical")}
+    if who and acc:
+        who |= {"revenue": acc["lifetime_revenue"], "orders": len(acc["invoices"]), "last_order": acc["last_order_date"], "contact": acc["contacts"][0]["name"] if acc["contacts"] else None,
+                "open_problems": [{"subject": k["subject"], "severity": k["severity"], "evidence": k["ev"]} for k in acc["tickets"] if k["status"] != "Resolved"][:3]}
+    return out(user, {"tender": {k: v for k, v in t.items() if k != "items"}, "who": who, **radar.plan(t, req.text, acc), "saved_to": st.account_of.get(done) if done else None})
+
+
+@router.post("/radar/save")
+def radar_save(req: TenderText, request: Request, user: User = Depends(require("signals:act")), conn: db.Conn = Depends(get_conn)):
+    """Put the tender in the graph: on the customer it belongs to, or as a new prospect. The text is read again here."""
+    t, full = radar.read(req.text), get_state(conn)
+    if not t["org"]:
+        raise HTTPException(400, "No organisation name was found. Add a line such as: Name of Organisation: ABC College")
+    rid = radar.saved_as(full, req.text)
+    x = _who(conn, user, t)
+    if x["status"] in ("customer", "known") and not x["account"]["account_id"]:
+        raise HTTPException(403, "This organisation is a customer of another team. Ask your manager to pass the tender on.")
+    if not rid:
+        saved = ingest_records(conn, [radar.to_record(t, req.text)], "manual")
+        rid = saved[0]["record_id"]
+        audit.record(conn, "radar.tender_saved", user, entity_type="record", entity_id=rid, after={"organisation": t["org"], "ref": t["ref"]}, ip=client_ip(request))
+        run_pipeline(conn)
+        _keep_mine(conn, user, request, saved, "a tender they brought")
+    acc = scoped_state(conn, user).accounts.get(get_state(conn).account_of.get(rid, -1))
+    if not acc:
+        raise HTTPException(403, "This tender is already saved by another team.")
+    return {"account_id": acc["account_id"], "name": acc["name"], "kind": acc["kind"]}
 
 
 @router.get("/leads/where")
@@ -318,13 +377,15 @@ class SessionIn(BaseModel):
     device: Optional[str] = Field(default=None, max_length=16)
     items: list[SessionItem] = Field(default=[], max_length=50)
     cart_value: float = Field(default=0, ge=0, le=1e10)
+    searches: list[Annotated[str, Field(max_length=300)]] = Field(default=[], max_length=20)
+    user_agent: Optional[str] = Field(default=None, max_length=1000)
 
 
 @router.get("/visits")
 def visits(user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
     full = get_state(conn).sessions
     mine = full if not user.territory_scoped else scoped_state(conn, user).sessions
-    rows = [{k: s.get(k) for k in ("session_id", "started_at", "ingested_at", "email", "network", "device", "items", "cart_value", "account_id", "account_name", "confidence", "reason", "shared_with")} for s in mine]
+    rows = [{k: s.get(k) for k in ("session_id", "started_at", "ingested_at", "email", "network", "device", "items", "cart_value", "searches", "user_agent", "account_id", "account_name", "confidence", "reason", "shared_with")} for s in mine]
     return out(user, {"items": rows, "linked": sum(1 for s in full if s["account_id"]), "total": len(full)})
 
 
@@ -340,8 +401,9 @@ def visits_ingest(items: list[SessionIn], request: Request, user: User = Depends
         email = (s.email or "").strip().lower() or None
         if email and blocked and privacy.person_in(email, blocked):
             continue  # this person asked to be forgotten: the visit is not stored at all
-        conn.execute("INSERT INTO web_sessions(session_id, started_at, ingested_at, email, ip_hash, network, device, items, cart_value, origin) VALUES (?,?,?,?,?,?,?,?,?,'imported')",
-                     (s.session_id, s.started_at, iso(), email, hash_ip(s.ip), s.network, s.device, json.dumps([i.model_dump() for i in s.items if i.sku in CATALOG]), s.cart_value))
+        conn.execute("INSERT INTO web_sessions(session_id, started_at, ingested_at, email, ip_hash, network, device, items, cart_value, searches, user_agent, origin) VALUES (?,?,?,?,?,?,?,?,?,?,?,'imported')",
+                     (s.session_id, s.started_at, iso(), email, hash_ip(s.ip), s.network, s.device, json.dumps([i.model_dump() for i in s.items if i.sku in CATALOG]), s.cart_value,
+                      json.dumps([q for q in map(web_sessions.clean_search, s.searches) if q], ensure_ascii=False), web_sessions.short_agent(s.user_agent)))
         n += 1
     audit.record(conn, "visits.imported", user, entity_type="web_sessions", after={"added": n, "received": len(items)}, ip=client_ip(request), commit=False)
     conn.commit()
@@ -357,17 +419,71 @@ _BENCH_LOCK = threading.Lock()
 
 
 @router.get("/proof/benchmark")
-def proof_benchmark(seed: int = Query(default=26, ge=0, le=999_999), records: int = Query(default=1500, ge=200, le=3000), user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+def proof_benchmark(seed: int = Query(default=26, ge=0, le=999_999), records: int | None = Query(default=None, ge=200, le=3000), user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
     if not limiter.hit(f"bench:{user.id}", 20):
         raise HTTPException(429, "Too many test runs in a minute. Wait a little.")
     cfg = db.get_meta(conn, "er_config", None)
-    key = (seed, records, hash(json.dumps(cfg, sort_keys=True)))
+    if records is None:  # as large as the engine in use allows
+        records = benchmark.SENZING_SIZE if senzing_engine.engine_for(benchmark.SENZING_SIZE + 40) == "Senzing" else 1500
+    key = (seed, records, senzing_engine.engine_for(records), hash(json.dumps(cfg, sort_keys=True)))
     with _BENCH_LOCK:  # one run at a time: it is CPU-heavy
         if key not in _BENCH:
             if len(_BENCH) > 12:
                 _BENCH.clear()
             _BENCH[key] = benchmark.run(seed, records, cfg)
     return _BENCH[key]
+
+
+class TypedRecord(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: Optional[str] = Field(default=None, max_length=254)
+    phone: Optional[str] = Field(default=None, max_length=24)
+    gstin: Optional[str] = Field(default=None, max_length=20)
+    city: Optional[str] = Field(default=None, max_length=80)
+    pin: Optional[str] = Field(default=None, max_length=10)
+    state_code: Optional[str] = Field(default=None, pattern=r"^\d{2}$")
+
+
+class Simulation(BaseModel):
+    extra: list[TypedRecord] = Field(default_factory=list, max_length=simulation.MAX_EXTRA)
+
+
+@router.post("/simulate")
+def simulate(req: Simulation, user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    """The merge, step by step, on an invented example plus whatever the user typed. Runs in memory and saves nothing."""
+    if not limiter.hit(f"simulate:{user.id}", 60):
+        raise HTTPException(429, "Too many runs in a minute. Wait a little.")
+    res = simulation.run([{k: (v.strip() or None) if v else None for k, v in r.model_dump().items()} for r in req.extra], db.get_meta(conn, "er_config", None))
+    m = get_state(conn).metrics
+    res["all"] = {"records": m["raw_records"], "possible": m["blocking"]["naive_pairs"], "compared": m["blocking"]["candidate_pairs"], "customers": m["resolved_accounts"],
+                  "prospects": m["prospects"], "unresolved": m["unresolved_fragments"], "engine": m.get("engine")}
+    return res
+
+
+@router.get("/proof/engine")
+def proof_engine(user: User = Depends(require("accounts:view")), conn: db.Conn = Depends(get_conn)):
+    """Which engine matches the records, how its answer becomes a confidence number, and worked examples from the user's own customers."""
+    st = scoped_state(conn, user)
+
+    def example(title: str, pairs: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not pairs:
+            return None
+        p = pairs[0]
+        a, b = (st.records[p[k]] for k in ("rec_a", "rec_b"))
+        r = p["reasons"][0]
+        return {"title": title, "a": {"ev": f"EV-{a['seq']:04d}", "name": a["name"], "source": a["source"]}, "b": {"ev": f"EV-{b['seq']:04d}", "name": b["name"], "source": b["source"]},
+                "score": p["score"], "band": p["band"], "key": r.get("key"), "rule": r.get("rule"), "detail": r["detail"], "decided": p["reasons"][-1]["detail"] if p["reasons"][-1]["signal"] == "DECIDED" else None, "compared": r.get("compared", [])}
+    known = [p for p in st.pairs if p["status"] == "system" and p["reasons"] and p["rec_a"] in st.records and p["rec_b"] in st.records]
+    mine = [p for p in known if p["reasons"][0]["signal"].startswith("SENZING")]
+    joined = sorted((p for p in mine if p["band"] == "auto" and p["reasons"][0].get("compared")), key=lambda p: (p["score"], p["rec_a"], p["rec_b"]))
+    unsure = sorted((p for p in mine if p["reasons"][-1]["signal"] == "DECIDED" and p["reasons"][0].get("compared")), key=lambda p: (p["rec_a"], p["rec_b"]))
+    return out(user, {
+        "engine": st.metrics.get("engine"), "note": st.metrics.get("engine_note"), "records": st.metrics.get("raw_records"), "limit": senzing_engine.limit(),
+        "strength": [{"clues": t, "value": v} for t, _, v in senzing_engine.STRENGTH] + [{"clues": "Any other match", "value": senzing_engine.OTHERWISE}], "disagrees": senzing_engine.DISAGREES,
+        "own_joins": sum(1 for p in known if p["band"] == "auto" and p["reasons"][0]["signal"] == "ONLY_CANDIDATE"),
+        "examples": [e for e in (example("The least certain join", joined), example("An unclear pair, decided automatically", unsure)) if e],
+        "facts": {"reliability": confidence.RELIABILITY, "levels": {"Confirmed": confidence.CONFIRMED, "Likely": confidence.LIKELY, "Weak": confidence.WEAK}},
+    })
 
 
 @router.get("/proof/outage")

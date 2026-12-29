@@ -225,6 +225,7 @@ def _shopify_rest_to_graphql(topic: str, d: dict[str, Any]) -> dict[str, Any]:
     if topic.startswith("orders"):
         addr = d.get("billing_address") or {}
         cust = d.get("customer") or {}
+        ship = d.get("shipping_address") or {}
         return {"id": str(d.get("admin_graphql_api_id") or d.get("id")), "name": d.get("name"), "createdAt": d.get("created_at"),
                 "updatedAt": d.get("updated_at"), "email": d.get("email"), "phone": d.get("phone"),
                 "displayFinancialStatus": d.get("financial_status"),
@@ -234,6 +235,7 @@ def _shopify_rest_to_graphql(topic: str, d: dict[str, Any]) -> dict[str, Any]:
                 "billingAddress": {"company": addr.get("company"), "name": addr.get("name"), "city": addr.get("city"),
                                    "provinceCode": addr.get("province_code"), "zip": addr.get("zip"), "phone": addr.get("phone"),
                                    "address1": addr.get("address1")},
+                "shippingAddress": {"city": ship.get("city"), "provinceCode": ship.get("province_code"), "zip": ship.get("zip"), "address1": ship.get("address1")} if ship else None,
                 "lineItems": {"edges": [{"node": {"sku": li.get("sku"), "name": li.get("name"), "quantity": li.get("quantity"),
                                                   "originalTotalSet": {"shopMoney": {"amount": float(li.get("price") or 0) * int(li.get("quantity") or 1)}}}}
                                         for li in d.get("line_items") or []]}}

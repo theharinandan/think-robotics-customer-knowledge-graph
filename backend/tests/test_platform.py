@@ -470,15 +470,15 @@ def test_golden_record_correction_and_revoke(client):
 def test_revoke_merge_decision(client):
     client.post("/api/admin/reset")
     q = client.get("/api/resolution/queue").json()
-    item = q["pending"][0]
-    r = client.post("/api/resolution/approve", json={"rec_a": item["rec_a"], "rec_b": item["rec_b"], "note": "same company"}).json()
-    assert r["accounts"][item["rec_a"]] == r["accounts"][item["rec_b"]]
+    item = next(p for p in q["automatic"] if p["band"] == "auto")
+    r = client.post("/api/resolution/reject", json={"rec_a": item["rec_a"], "rec_b": item["rec_b"], "note": "same company"}).json()
+    assert r["accounts"][item["rec_a"]] != r["accounts"][item["rec_b"]]
     dec = client.get("/api/resolution/queue").json()["history"][0]
-    assert dec["action"] == "approve" and dec["score_at_decision"] is not None and dec["user_email"] == "admin@sutra.local"
+    assert dec["action"] == "reject" and dec["score_at_decision"] is not None and dec["user_email"] == "admin@sutra.local"
     rv = client.post(f"/api/resolution/decisions/{dec['id']}/revoke", json={"reason": "approved by mistake"})
     assert rv.status_code == 200
     q2 = client.get("/api/resolution/queue").json()
-    assert any({p["rec_a"], p["rec_b"]} == {item["rec_a"], item["rec_b"]} for p in q2["pending"])
+    assert any({p["rec_a"], p["rec_b"]} == {item["rec_a"], item["rec_b"]} for p in q2["automatic"])
     td = client.get("/api/resolution/training-data").json()
     assert all(i["id"] != dec["id"] for i in td["items"])
 

@@ -87,8 +87,11 @@ def identity(record_ids: list[str], pairs: list[dict[str, Any]], has_tax_id: boo
     """Confidence that all records under one account really are one company.
 
     A chain is as strong as its weakest necessary link, so this is the smallest edge of the
-    strongest spanning tree over the merge evidence.
+    strongest spanning tree over the merge evidence. Each link carries the number the matching
+    engine gave it (see ``senzing_engine.STRENGTH``). A person's approval counts 0.97.
     """
+    def strength(e: dict[str, Any]) -> float:
+        return 0.97 if e["status"] == "approved" else e["score"]
     n = len(record_ids)
     if n == 1:
         c = 0.9 if has_tax_id else 0.6
@@ -102,7 +105,7 @@ def identity(record_ids: list[str], pairs: list[dict[str, Any]], has_tax_id: boo
             x = parent[x]
         return x
     used: list[dict[str, Any]] = []
-    for p in sorted(pairs, key=lambda e: -(1.0 if e["status"] == "approved" else e["score"])):
+    for p in sorted(pairs, key=lambda e: -strength(e)):
         if p["rec_a"] not in parent or p["rec_b"] not in parent or p["status"] in ("rejected", "split") or p["band"] == "conflict":
             continue
         a, b = find(p["rec_a"]), find(p["rec_b"])
@@ -114,9 +117,9 @@ def identity(record_ids: list[str], pairs: list[dict[str, Any]], has_tax_id: boo
     if not used:
         return {"confidence": 0.6, "level": label(0.6), "weakest": None, "links": 0, "why": "No scored link between the records"}
     w = used[-1]
-    c = round(min(0.99, 0.97 if w["status"] == "approved" else w["score"]), 2)
+    c = round(min(0.99, strength(w)), 2)
     top = next((r for r in w["reasons"] if r["weight"]), None)
     return {"confidence": c, "level": label(c), "links": len(used),
             "weakest": {"rec_a": w["rec_a"], "rec_b": w["rec_b"], "score": w["score"], "status": w["status"],
                         "reasons": [r for r in w["reasons"] if r["weight"]]},
-            "why": f"{n} records joined; the weakest link scores {c:.2f}" + (f" ({top['signal'].replace('_', ' ').lower()})" if top else "")}
+            "why": f"{n} records joined; the weakest link scores {c:.2f}" + (f" ({top['detail'] if top['signal'] in ('SENZING_MATCH', 'SAME_PAN_RULE') else top['signal'].replace('_', ' ').lower()})" if top else "")}

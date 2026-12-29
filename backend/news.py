@@ -30,6 +30,8 @@ KIND_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("Grant", re.compile(r"\b(grant|birac|meity|dst|idex|startup india seed|government scheme|sanctioned|awarded)\b", re.I)),
     ("Accelerator", re.compile(r"\b(accelerator|incubat\w*|cohort|selected for|bootcamp)\b", re.I)),
     ("Hiring", re.compile(r"\b(hiring|hires?|recruit\w*|job openings|headcount)\b", re.I)),
+    ("Tender", re.compile(r"\b(tenders?|l1 bidder|bid (won|awarded)|request for proposal)\b", re.I)),
+    ("Import", re.compile(r"\b(imports?|importing|bill of entry|customs shipment)\b", re.I)),
     ("Launch", re.compile(r"\b(launch(es|ed)?|unveil\w*|introduc\w*|rolls out)\b", re.I)),
     ("Expansion", re.compile(r"\b(expan\w*|new (facility|plant|factory|office|campus)|manufacturing unit|inaugurat\w*|sets up)\b", re.I)),
 ]
@@ -168,7 +170,7 @@ def fetch_source(conn: db.Conn, source_id: int, transport: httpx.BaseTransport |
 
 
 def link_item(conn: db.Conn, item_id: int, account_id: int | None, auto: bool = False,
-              company_name: str | None = None) -> dict[str, Any]:
+              company_name: str | None = None, city: str | None = None) -> dict[str, Any]:
     """Attach a news item to an account (or create a prospect) as a PUBLIC_EVIDENCE record.
     The record says plainly that it is an unverified third-party report."""
     from .pipeline import get_state, ingest_records
@@ -189,7 +191,7 @@ def link_item(conn: db.Conn, item_id: int, account_id: int | None, auto: bool = 
         if not base["website"] and anchor.get("email") and "@" in anchor["email"]:
             base["website"] = anchor["email"].split("@", 1)[1]
     elif company_name:
-        base = {"name": company_name.strip()[:255]}
+        base = {"name": company_name.strip()[:255], "city": city}
     else:
         raise ValueError("Choose an account or give a company name")
     kinds = json.loads(it["kinds"] or "[]")

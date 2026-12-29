@@ -3,50 +3,87 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --color-canvas: #F8FAFC;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: #F4F6F5;
   --color-surface: #FFFFFF;
-  --color-hairline: #E2E8F0;
-  --color-ink: #0F172A;
-  --color-slate-ink: #475569;
-  --color-cobalt: #1D4ED8;
-  --color-verified: #059669;
-  --color-review: #D97706;
-  --color-alert: #DC2626;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --shadow-drawer: -24px 0 48px -12px rgba(15, 23, 42, 0.18);
+  --color-hairline: #DDE3E0;
+  --color-ink: #12211F;
+  --color-slate-ink: #4A5B57;
+  --color-cobalt: #0B6157;
+  --color-tint: #E4F0ED;
+  --color-verified: #0B7A4B;
+  --color-review: #A85B00;
+  --color-alert: #B3261E;
+  --color-slate-50: #F4F6F5;
+  --color-slate-100: #E9EDEB;
+  --color-slate-200: #DDE3E0;
+  --color-slate-300: #C2CCC8;
+  --color-slate-400: #6F807B;
+  --color-slate-500: #5F706B;
+  --color-slate-600: #4A5B57;
+  --color-slate-700: #334340;
+  --color-blue-50: #E4F0ED;
+  --color-blue-100: #D0E5E0;
+  --color-blue-200: #A9D0C8;
+  --color-blue-700: #0B6157;
+  --color-blue-800: #084B43;
+  --color-night: #0B1715;
+  --color-plate: #16302B;
+  --color-mist: #A6C4BD;
+  --color-glow: #7BE3CF;
+  --color-flare: #FFC266;
+  --color-seam: #2C4A43;
+  --shadow-drawer: -24px 0 48px -12px rgba(18, 33, 31, 0.18);
 }
 
 @layer base {
   html, body, #root { height: 100%; }
-  body {
-    @apply bg-canvas text-ink font-sans antialiased;
-    font-feature-settings: "cv11", "ss01";
-  }
-  .dark body, html.dark body { @apply bg-slate-950 text-slate-100; }
-  ::selection { background: rgba(29, 78, 216, 0.18); }
+  body { @apply bg-canvas text-ink font-sans antialiased; font-size: 15px; }
+  h1, h2, h3 { text-wrap: balance; }
+  ::selection { background: rgba(11, 97, 87, 0.18); }
+  :focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+  button { cursor: pointer; }
 }
 
 @layer components {
   main .grid > * { min-width: 0; }
-  .card { @apply min-w-0 rounded-xl border border-hairline bg-surface shadow-card dark:border-slate-800 dark:bg-slate-900; }
-  .card-title { @apply text-[13px] font-semibold tracking-tight text-ink dark:text-slate-100; }
-  .eyebrow { @apply text-[11px] font-medium uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400; }
+  .card { @apply min-w-0 rounded-lg border border-hairline bg-surface; }
+  .card-title { @apply text-[15px] font-semibold text-ink; }
+  .eyebrow { @apply text-[13px] font-medium text-slate-500; }
   .num { @apply tabular-nums; }
-  .btn { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-hairline bg-white px-3 py-1.5 text-[13px] font-medium text-ink transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800; }
-  .btn-primary { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-cobalt px-3 py-1.5 text-[13px] font-medium text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50; }
-  .input { @apply w-full rounded-lg border border-hairline bg-white px-3 py-2 text-[13px] text-ink outline-none transition placeholder:text-slate-400 focus:border-cobalt focus:ring-2 focus:ring-cobalt/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100; }
-  .table-head { @apply border-b border-hairline px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:border-slate-800; }
-  .table-cell { @apply border-b border-slate-100 px-3 py-2.5 text-[13px] dark:border-slate-800/70; }
+  .btn { @apply inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[14px] font-medium text-ink transition-colors hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-cobalt px-3.5 py-1.5 text-[14px] font-medium text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50; }
+  .link { @apply font-medium text-cobalt underline-offset-2 hover:underline; }
+  .input { @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-[16px] text-ink outline-none transition-colors placeholder:text-slate-400 focus:border-cobalt focus:ring-2 focus:ring-cobalt/15 sm:text-[14.5px]; }
+  .stage { @apply relative min-w-0 overflow-hidden rounded-2xl text-[#E8F3F0]; background: radial-gradient(120% 90% at 70% 0%, #17332D 0%, #0B1715 62%); }
+  .stage .ev { @apply !border-[#4C7A70] !bg-white/5 !text-glow hover:!border-glow; }
+  .stage .link { @apply text-glow; }
+  .stage :focus-visible { outline-color: var(--color-glow); }
+  .stage .btn { @apply border-[#4C7A70] bg-white/5 text-[#E8F3F0] hover:border-glow hover:bg-white/10; }
+  .btn-glow { @apply inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-glow px-4 py-1.5 text-[14.5px] font-semibold text-night transition-colors hover:bg-[#A5F0E1] disabled:cursor-not-allowed disabled:opacity-50; }
+  .th { @apply whitespace-nowrap border-b border-hairline px-3 py-2.5 text-left text-[13px] font-medium text-slate-500; }
+  .td { @apply border-b border-slate-100 px-3 py-3 align-top text-[14.5px]; }
 }
-
-.react-flow__attribution { display: none; }
-.dark .react-flow__controls-button { background: #0f172a; border-color: #1e293b; fill: #cbd5e1; }
-.dark .react-flow__minimap { background: #0f172a; }
 
 @media print {
-  aside, header, .no-print { display: none !important; }
+  aside, header, nav, .no-print { display: none !important; }
   main { padding: 0 !important; }
-  .card { box-shadow: none; break-inside: avoid; }
+  .card { break-inside: avoid; }
 }
+
+:root { --map-halo: #fff; }
+.join-in { animation: join-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes join-in { from { opacity: 0; transform: translateY(10px); } }
+.fly-in { animation: fly-in 0.7s cubic-bezier(0.2, 0.9, 0.25, 1.1) both; }
+@keyframes fly-in { from { opacity: 0; transform: translate(-46px, 12px) rotate(-4deg); } }
+.pop { animation: pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.5) both; }
+@keyframes pop { from { opacity: 0; transform: scale(0.6); } }
+.ring-fill { animation: ring-fill 1s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes ring-fill { from { stroke-dashoffset: 100; } }
+.flow { stroke-dasharray: 3 9; animation: flow 1.1s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+.beat { animation: beat 1.8s ease-out infinite; }
+@keyframes beat { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(2.6); } }
+.layer { transition: transform 0.9s cubic-bezier(0.3, 0.9, 0.3, 1); }
+@media (prefers-reduced-motion: reduce) { .join-in, .fly-in, .pop, .ring-fill, .flow, .beat { animation: none; } * { transition: none !important; } }

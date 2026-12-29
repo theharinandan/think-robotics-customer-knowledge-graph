@@ -283,6 +283,8 @@ web_sessions = Table(
     Column("items", Text, nullable=False, server_default="[]"),  # JSON [{sku, views, seconds}]
     Column("cart_value", Float, nullable=False, server_default="0"),
     Column("origin", String(16), nullable=False, server_default="synthetic"),
+    Column("searches", Text, nullable=False, server_default="[]"),  # JSON list of what was typed in the site search
+    Column("user_agent", String(60)),  # shortened to browser and system; the full string is never stored
 )
 
 quotes = Table(

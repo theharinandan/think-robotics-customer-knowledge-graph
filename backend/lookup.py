@@ -11,29 +11,20 @@ from typing import Any
 
 from . import confidence, pins
 from . import database as db
-from .entity_resolution import BLOCKED_DOMAINS, extract_domain, name_similarity, normalize_name, normalize_phone
+from .entity_resolution import BLOCKED_DOMAINS, CITY_ALIASES, LEGAL_STOP, extract_domain, name_similarity, normalize_name, normalize_phone
 from .gstin_utils import state_name, validate_gstin
 from .pipeline import State
-from .workflows import inr, parse_territory_query, territory_query
+from .places import edit_distance as _edit
+from .dataset import CATALOG, on_change
+from .seed_data import HUBS
+from .workflows import FILLER, GEO_TERMS, PRODUCT_TERMS, STOP, VERTICAL_TERMS, account_signals, discover_leads, inr, parse_territory_query, territory_query
 
 FOUND, MAYBE, UNKNOWN = "found", "maybe", "unknown"
 
 
-def _edit(a: str, b: str, cap: int = 3) -> int:
-    """Edit distance counting a swap of two neighbours as one mistake."""
-    if abs(len(a) - len(b)) > cap:
-        return cap + 1
-    prev2: list[int] = []
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
-        for j, cb in enumerate(b, 1):
-            v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
-            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
-                v = min(v, prev2[j - 2] + 1)
-            cur.append(v)
-        prev2, prev = prev, cur
-    return prev[-1]
+def _day(d: str) -> str:
+    y, m, day = d[:10].split("-")
+    return f"{int(day)} {'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()[int(m) - 1]} {y}"
 
 
 def _hit(a: dict[str, Any], conf: float, why: list[str]) -> dict[str, Any]:
@@ -206,6 +197,53 @@ def _score_names(state: State, q: str) -> list[tuple[float, dict[str, Any], str]
     return sorted(out, key=lambda x: (-x[0], -x[1]["lifetime_revenue"]))
 
 
+# Words that show a customer search is meant, not the name of one company.
+_SEARCH = re.compile(r"\b(customers?|clients?|accounts?|companies|firms|buy(s|ing|ers?)?|bought|purchas\w*|order(s|ed|ing)?|spen[dt]\w*|us(es|ing)|"
+                     r"with|without|not?|never|except|excluding|\w+n['\u2019]?t|who|which|whose|where|top|biggest|largest|visit)\b", re.I)
+_AT = re.compile(r"\b(in|near|nearby|around|within|from|at)\b", re.I)
+_SMALL = {"in", "near", "nearby", "around", "within", "from", "at", "find", "show", "me", "for"}
+_LEGAL_FORM = re.compile(r"\b(pvt|private|ltd|limited|llp|inc)\b", re.I)
+
+
+def _words(texts: Any) -> set[str]:
+    return {w for t in texts for w in re.findall(r"[a-z0-9]+", t.lower())}
+
+
+# Words that say what a company does or where it is. Many companies share them, so they never identify one.
+_TRADE: set[str] = set()
+
+
+def _trade() -> None:
+    _TRADE.clear()
+    _TRADE.update(_words([*FILLER, *(t for t, _, _ in PRODUCT_TERMS), *(t for t, _ in VERTICAL_TERMS), *(c["name"] for c in CATALOG.values())]))
+
+
+on_change(_trade)
+_PLACE = _words([*(t for t, _ in GEO_TERMS), *(h["area"] for h in HUBS.values()), *CITY_ALIASES, *CITY_ALIASES.values()])
+
+
+def _telling(words: list[str], common: set[str]) -> list[str]:
+    return [w for w in words if w not in common and w.rstrip("s") not in common]
+
+
+def _is_name(q: str, facets: list[dict[str, Any]]) -> bool:
+    """'Tata Motors' is a company, although 'motors' is also a product. 'Pune drones' and 'who buys motors' are searches."""
+    if _SEARCH.search(q) or any(f["type"] not in ("text", "product", "vertical", "geo") for f in facets):
+        return False
+    left = [w for f in facets if f["type"] == "text" for w in re.findall(r"[a-z0-9]+", str(f["value"]))]
+    if not _AT.search(q) and len(q.split()) > 1:  # 'Delphi Automation' is not a search in Delhi
+        left += [f["guessed"] for f in facets if f.get("guessed")]
+    telling = _telling(left, _TRADE | _PLACE | _SMALL)
+    if _AT.search(q):  # 'Tata Motors in Pune' starts with the name; 'drones in Coimbtore' ends with a misspelt place
+        first = [w for w in re.findall(r"[a-z0-9]+", q.lower()) if w not in _SMALL][:1]
+        telling = [w for w in telling if w in first]
+    return bool(_LEGAL_FORM.search(q) or telling)
+
+
+def _fits(word: str, names: list[str]) -> bool:
+    return any(name_similarity(word, n) >= 0.7 for n in names) or (len(word) > 3 and word in "".join(names))
+
+
 def _question(conn: db.Conn, state: State, q: str) -> dict[str, Any]:
     ql = q.strip().lower()
     people = [(a, c) for a in _named(state) for c in a["contacts"] if ql and c["name"].lower() == ql]
@@ -216,17 +254,35 @@ def _question(conn: db.Conn, state: State, q: str) -> dict[str, Any]:
     facets, _ = parse_territory_query(q)
     structured = [f for f in facets if f["type"] != "text"]
     top = scored[0][0] if scored else 0.0
-    if structured and (top < 0.85 or len(structured) >= 2):
+    is_name = _is_name(q, facets)
+    alike, closest = scored, "No name on file is even half similar"
+    if is_name or not structured:
+        # Sharing only 'Automation' or 'Pune' does not make two names alike: a word that tells companies apart has to fit too.
+        own = [w for w in normalize_name(q) if w not in _SMALL]
+        own = _telling(own, _TRADE | _PLACE) or _telling(own, FILLER | LEGAL_STOP)
+        if own:
+            scored = [x for x in scored if x[0] >= 0.97 and "".join(normalize_name(q)) == "".join(normalize_name(x[2])) or any(_fits(w, normalize_name(x[2])) for w in own)]
+        top = scored[0][0] if scored else 0.0
+        if alike and not scored:
+            closest = f"No name on file has a word like '{own[0]}' in it"
+    if structured and not is_name and (top < 0.85 or len(structured) >= 2):
         res = territory_query(conn, state, q, structured)
         ignored = [f["value"] for f in facets if f["type"] == "text"]
         read = " + ".join(f["label"] for f in structured)
         n = len(res["rows"])
-        hits = [_hit(state.accounts[r["account_id"]], state.accounts[r["account_id"]].get("identity", {}).get("confidence", 0.6), [f"{inr(r['revenue'])} lifetime" + (f", last order {r['last_order']}" if r["last_order"] else "")]) for r in res["rows"][:25]]
+        hits = [_hit(state.accounts[r["account_id"]], state.accounts[r["account_id"]].get("identity", {}).get("confidence", 0.6), [f"{inr(r['revenue'])} lifetime" + (f", last order {_day(r['last_order'])}" if r["last_order"] else "")]) for r in res["rows"][:25]]
+        notes = [f"Did not understand: {' '.join(ignored)}"] if ignored else []
+        if not _SEARCH.search(q) and not _AT.search(q) and any(f["type"] != "geo" for f in structured):
+            notes.append(f"No company on file is called '{q.strip()}', so this was read as a search")
+        if n and len(q.split()) == 1 and structured[0].get("guessed"):
+            return _answer("question", MAYBE, f"Did you mean {structured[0]['value']['label']}? {n} customer{'s' if n != 1 else ''} there", hits, [], "If it is a company, ask for its GSTIN.", facets=structured)
         return _answer("question", FOUND if n else UNKNOWN, f"{n} customer{'s' if n != 1 else ''}: {read}" if n else f"No customer matches: {read}", hits,
-                       [f"Did not understand: {' '.join(ignored)}"] if ignored else [], None if n else "Remove one condition.", facets=structured)
+                       notes, None if n else "Remove one condition.", facets=structured)
     if scored:
         second = next((s for s, a, _v in scored[1:] if a["account_id"] != scored[0][1]["account_id"]), 0.0)
-        if top >= 0.80 and top - second >= 0.08:
+        # 'Medical Devices India' is not proof of 'Sthira Medical Devices': the first word, the one that names them, has to be there.
+        led = _fits(normalize_name(scored[0][2])[0], normalize_name(q)) if normalize_name(scored[0][2]) else False
+        if top >= 0.80 and top - second >= 0.08 and led:
             s, a, via = scored[0]
             why = [f"Name match {s:.0%}" + (f" with '{via}'" if normalize_name(via) != normalize_name(q) else "")]
             return _answer("company name", FOUND, a["name"], [_hit(a, min(0.95, s), why)], also=[_hit(b, t, [f"Name match {t:.0%}"]) for t, b, _v in scored[1:3] if t >= 0.6])
@@ -234,11 +290,109 @@ def _question(conn: db.Conn, state: State, q: str) -> dict[str, Any]:
         if close:
             return _answer("company name", MAYBE, "More than one company fits. Which one?" if len(close) > 1 else "Closest name on file:",
                            [_hit(a, min(s, 0.8) * (0.9 if len(close) > 1 else 1), [f"Name match {s:.0%} with '{v}'"]) for s, a, v in close], [], "The city, PIN or GSTIN will settle it.")
-    closest = f"Closest name on file is only {top:.0%} similar ({scored[0][1]['name']})" if scored else "No name on file is even half similar"
-    return _answer("company name", UNKNOWN, "We have no record of that company", [], [closest, "Company names, short names, contacts: none"], "Ask for the GSTIN or website, or add it as a new lead.")
+    if scored:
+        closest = f"Closest name on file is only {top:.0%} similar ({scored[0][1]['name']})"
+    checked = [closest, "Company names, short names, contacts: none"]
+    if structured:
+        checked.append(f"To search instead, ask for: customers with {' + '.join(f['label'] for f in structured)}")
+    return _answer("company name", UNKNOWN, "We have no record of that company", [], checked, "Ask for the GSTIN or website, or add it as a new lead.")
 
 
-def ask(conn: db.Conn, state: State, full: State, q: str) -> dict[str, Any]:
+# --------------------------------------------------------------------------- questions about the day, one customer, or new companies
+_TODAY = re.compile(r"\b(?:who|whom|what|which)\b.*\b(?:call|visit|meet|contact|do|focus)\b.*\b(?:today|now|first|next|tomorrow|this week)\b|^(?:today|my day|priorit(?:y|ies)|(?:today'?s |my )?(?:calls?|call list|to-?do(?: list)?|tasks?|plan))$|^who (?:should|do|must|can) (?:i|we) (?:call|visit|meet|contact)$", re.I)
+_ABOUT: list[tuple[str, re.Pattern[str]]] = [(k, re.compile(p, re.I)) for k, p in (
+    ("pitch", r"^what (?:should|can|could|do|to) ?(?:i|we)? ?(?:pitch|sell|offer|recommend|suggest|say)(?: next)? (?:to|for) (.+)$|^(?:pitch|next needs?|what next) (?:to|for|of) (.+)$|^what (?:does|do|will|would) (.+?) (?:need|want|buy)(?: next)?$"),
+    ("bought", r"^what (?:did|has|have|does|do) (.+?) (?:buy|bought|purchased?|ordered|order|own)(?: from us| so far| before| last)?$|^(?:purchases?|orders?|order history|last order) (?:of|by|for|from) (.+)$|^(.+?)(?:'s)? (?:purchases|order history|last order)$"),
+    ("gstin", r"^(?:gst(?:in)?|gst number|tax id)(?: no| number)? (?:of|for) (.+)$|^(.+?)(?:'s)? (?:gstin|gst(?: no| number)?)$"),
+    ("contact", r"^(?:contacts?|contact person|who is the (?:contact|buyer)|whom? (?:do|should) (?:i|we) (?:call|speak to|contact|meet)) (?:of|at|for|in|from) (.+)$|^(.+?)(?:'s)? (?:contacts?|contact person)$"),
+    ("like", r"^(?:find |show )?(?:me )?(?:companies|company|customers|firms|others|leads) (?:like|similar to|same as) (.+)$|^(?:similar to|more like) (.+)$"),
+    ("brief", r"^(?:tell me (?:more )?about|who (?:is|are)|show(?: me)?|open|find|brief (?:for|on|of|me on)|meeting with|prepare (?:me )?for|details (?:of|for|on)|about) (.+)$"),
+)]
+_LEADS = re.compile(r"\b(?:new |more )?(?:leads|prospects?)\b|\bnew lead\b|\bnew (?:customers|companies)\b|\bnever (?:ordered|bought)\b", re.I)
+
+
+def _today(state: State, items: list[dict[str, Any]]) -> dict[str, Any]:
+    hits = [_hit(state.accounts[x["account_id"]], x["sure"], [f"{x['play_name']}: {x['headline']}", *x["why"][:1]]) for x in items[:5] if x["account_id"] in state.accounts]
+    return _answer("question about today", FOUND if hits else UNKNOWN, f"Call {hits[0]['name']} first" if hits else "Nothing is waiting today", hits, [], "Open Today for the full list and the sum behind each amount." if hits else None)
+
+
+def _new_companies(state: State, q: str) -> dict[str, Any] | None:
+    """'new leads in Hyderabad': companies that never ordered, not customers."""
+    rest = _LEADS.sub(" ", q)
+    facets, _ = parse_territory_query(rest)
+    facets = [f for f in facets if f["type"] in ("geo", "vertical")]
+    words = [w for w in re.findall(r"[a-z]+", rest.lower()) if w not in STOP and w not in FILLER and w not in _SMALL and len(w) > 2]
+    if words and not facets:
+        return None  # a company may be called 'Lead Robotics'
+    from .places import matches
+    out = []
+    for p in discover_leads(state)["prospects"]:
+        a = state.accounts.get(p["account_id"])
+        if not a or any(f["type"] == "vertical" and f["value"] != a["vertical"] for f in facets):
+            continue
+        geos = [f["value"] for f in facets if f["type"] == "geo"]
+        if geos and not any(g["value"] in (a.get("region"), a.get("city"), a.get("state_code")) or a.get("pin") and g["kind"] not in ("region", "city", "state") and matches(g, a["pin"]) for g in geos):
+            continue
+        out.append(_hit(a, a.get("identity", {}).get("confidence", 0.6), [t["title"] for t in a["public_signals"][:1]] or ["Has never ordered from us"]))
+    read = " + ".join(f["label"] for f in facets)
+    return _answer("question about new companies", FOUND if out else UNKNOWN, f"{len(out)} compan{'y' if len(out) == 1 else 'ies'} that never ordered" + (f": {read}" if read else "") if out else f"No new company found: {read}", out[:25], [],
+                   "Open Find new customers to see why each one fits." if out else "Remove one condition.", facets=facets)
+
+
+def _about(conn: db.Conn, state: State, q: str) -> dict[str, Any] | None:
+    """A question about one customer: find the customer first, then add the answer. If the name is not certain, only the name question is answered."""
+    for what, pattern in _ABOUT:
+        m = pattern.match(q.strip(" ?.!"))
+        name = next((g for g in m.groups() if g), None) if m else None
+        if not name or _SEARCH.search(name):
+            continue
+        res = _question(conn, state, name)
+        if what == "brief" and res["status"] == MAYBE and re.match(r"show|open|find", q.strip(), re.I):
+            return None  # 'show me agri' is a search
+        if res["read_as"] not in ("company name", "person") or res["status"] == UNKNOWN and what == "brief":
+            asks_who = what != "brief" or re.match(r"who|tell|brief|meeting|prepare|about", q.strip(), re.I)
+            return res if res["read_as"] == "company name" and asks_who else None
+        if res["status"] != FOUND:
+            return res
+        a, say = state.accounts[res["matches"][0]["account_id"]], []
+        if what == "pitch":
+            sigs = account_signals(a, state.graph) if a["kind"] == "account" else []
+            say = [f"Offer {s['recommended'][0]['name']}: {s['rationale']}" for s in sigs[:3] if s["recommended"]] or ["Nothing on file points to a next need. Ask what they are building next."]
+        elif what == "bought":
+            say = [f"{s['name']}: {s['qty']}" for s in a["skus"][:6]] or ["They have never ordered from us"]
+            if a["last_order_date"]:
+                say.insert(0, f"Last order {_day(a['last_order_date'])}")
+        elif what == "gstin":
+            say = [f"{b['gstin']} ({b['state_name']})" for b in a["gstin_branches"]] or ["No valid GSTIN on file. Ask them for it."]
+        elif what == "contact":
+            say = [f"{c['name']}" + (f", {c['title']}" if c.get("title") and c["title"] != "—" else "") for c in a["contacts"][:4]] or ["No contact name on file"]
+        elif what == "like":
+            same = sorted((b for b in _named(state) if b["vertical"] == a["vertical"] and b["account_id"] != a["account_id"]), key=lambda b: (b["kind"] == "account", -b["lifetime_revenue"]))
+            own = {s["sku"] for s in a["skus"]}
+            hits = []
+            for b in same[:12]:
+                both = [s["name"] for s in b["skus"] if s["sku"] in own]
+                hits.append(_hit(b, b.get("identity", {}).get("confidence", 0.6), ["Never ordered from us" if b["kind"] != "account" else f"Also bought {', '.join(both[:2])}" if both else "Same industry"]))
+            n = sum(1 for b in same if b["kind"] != "account")
+            return _answer("question", FOUND if hits else UNKNOWN, f"{len(same)} like {a['name']}: {n} new, {len(same) - n} already customers" if hits else f"Nobody else on file is in {a['vertical']}", hits, [f"Same industry as {a['name']} ({a['vertical']})"])
+        res["matches"][0]["why"] = say or res["matches"][0]["why"]
+        res["read_as"] = "question about one customer"
+        return res
+    return None
+
+
+def _sources(a: dict[str, Any], state: State) -> dict[str, Any]:
+    """Where an answer comes from: the newest record of each system, and when we last saw the customer."""
+    newest: dict[str, tuple[str, str]] = {}
+    for rid in a["record_ids"]:
+        r = state.records[rid]
+        newest[r["source"]] = max(newest.get(r["source"], ("", "")), (r.get("event_date") or "", rid))
+    top = sorted(newest.values(), reverse=True)
+    ident = a.get("identity") or {}
+    return {"records": len(a["record_ids"]), "joined": round(ident["confidence"], 2) if len(a["record_ids"]) > 1 and ident.get("confidence") else None, "systems": len(newest), "last_seen": top[0][0] or None if top else None, "evidence": ["EV-" + rid.split("-")[1] for _, rid in top[:3]]}
+
+
+def ask(conn: db.Conn, state: State, full: State, q: str, today: Any = None) -> dict[str, Any]:
     q = (q or "").strip()
     compact = re.sub(r"[\s\-.()]", "", q)
     up = compact.upper()
@@ -254,17 +408,22 @@ def ask(conn: db.Conn, state: State, full: State, q: str) -> dict[str, Any]:
         res = _email(state, full, q)
     elif re.fullmatch(r"\+?\d{10,13}", compact):
         res = _phone(state, full, compact)
-    elif re.fullmatch(r"\d{6}", compact):
-        res = _pin(state, compact)
+    elif re.fullmatch(r"(PIN(CODE)?:?)?\d{6}", up):
+        res = _pin(state, compact[-6:])
     elif re.fullmatch(r"[A-Z]{5}\d{4}[A-Z]", up):
         res = _pan(state, up)
     elif 13 <= len(up) <= 16 and up.isalnum() and sum(c.isdigit() for c in up) >= 5 and re.match(r"[0-9OIlSBZ]{2}", up):
         res = _gstin(state, up)
     elif " " not in q and re.fullmatch(r"(https?://)?([\w-]+\.)+[a-z]{2,}(/\S*)?", q.lower()):
         res = _domain(state, extract_domain(None, q) or q)
+    elif today and _TODAY.search(q.strip(" ?.!")):
+        res = _today(state, today())
     else:
-        res = _question(conn, state, q)
+        res = _about(conn, state, q) or (_new_companies(state, q) if _LEADS.search(q) else None) or _question(conn, state, q)
     res["query"] = q
+    for m in [*res["matches"], *res.get("also", [])]:
+        if m["account_id"] in state.accounts:
+            m["from"] = _sources(state.accounts[m["account_id"]], state)
     if len(state.accounts) < len(full.accounts):
         res["checked"] = [*res["checked"], "Only your territory was searched"]
     return res

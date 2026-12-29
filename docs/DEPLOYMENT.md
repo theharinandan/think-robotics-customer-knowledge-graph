@@ -1,6 +1,17 @@
 # Deploying SUTRA
 
-## Docker Compose (recommended)
+## Vercel
+
+`index.py` starts the app with settings that suit Vercel, and `vercel.json` builds the site. The start file was tested with PostgreSQL on a laptop. It has not been published on Vercel yet.
+
+1. Import the repository in Vercel.
+2. Connect a PostgreSQL database (for example Neon in the Storage tab), so that `DATABASE_URL` is set. Without one, uploads and sign-ins can disappear at any time.
+3. Add `SUTRA_ADMIN_PASSWORD`. For real data also add `SUTRA_DEMO_MODE=false` and a long random `SUTRA_HASH_KEY` before the first start. For a demo, add `SUTRA_DEMO_PASSWORD` for the sample users.
+4. Deploy and sign in as `admin@sutra.local`.
+
+Files can be up to 4 MB there. There are no background jobs: news is read when someone opens Project Radar.
+
+## Docker Compose
 
 ```bash
 cp .env.example .env

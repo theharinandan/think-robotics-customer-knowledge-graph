@@ -32,6 +32,12 @@ from backend.main import app  # noqa: E402
 ADMIN = "admin@sutra.local"
 
 
+def with_senzing() -> bool:
+    """The suite passes with either engine: Senzing where it is installed, else the backup rules (or SUTRA_ENGINE=rules)."""
+    from backend import senzing_engine
+    return senzing_engine.engine_for(238) == "Senzing"
+
+
 def login(c: TestClient, email: str = ADMIN, password: str = ADMIN_PW) -> TestClient:
     r = c.post("/api/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text

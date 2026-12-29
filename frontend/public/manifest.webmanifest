@@ -1,9 +1,9 @@
 {
-  "name": "SUTRA for Think Robotics",
+  "name": "SUTRA",
   "short_name": "SUTRA",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#0F172A",
+  "background_color": "#F4F6F5",
+  "theme_color": "#0B6157",
   "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

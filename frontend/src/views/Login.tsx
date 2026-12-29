@@ -1,25 +1,23 @@
 import { useState, type FormEvent } from 'react'
-import { KeyRound, Loader2, LogIn, ShieldCheck } from 'lucide-react'
+import { KeyRound, Loader2, LogIn } from 'lucide-react'
 import { post } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useRouter } from '../lib/router'
+import { Mark } from '../components/Shell'
 
 function Frame({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
-    <div className="grid min-h-screen place-items-center bg-canvas px-4 py-10 dark:bg-slate-950">
+    <div className="grid min-h-screen place-items-center bg-canvas px-4 py-10">
       <div className="w-full max-w-[400px]">
         <div className="mb-6 flex items-center gap-2.5">
-          <div className="grid h-9 w-9 place-items-center rounded-lg bg-ink text-white dark:bg-blue-600">
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><circle cx="6" cy="6" r="2.2" /><circle cx="18" cy="6" r="2.2" /><circle cx="12" cy="18" r="2.2" /><path d="M7.8 7.2 10.8 16M16.2 7.2 13.2 16M8.2 6h7.6" /></svg>
-          </div>
-          <div className="leading-tight"><div className="text-[15px] font-semibold tracking-tight">SUTRA</div><div className="text-[12px] text-slate-500">Think Robotics · Customer Intelligence</div></div>
+          <span className="text-cobalt"><Mark className="h-9 w-9" /></span>
+          <div className="text-[22px] font-semibold tracking-[-0.01em]">SUTRA</div>
         </div>
         <div className="card p-6">
-          <h1 className="text-[18px] font-semibold tracking-tight">{title}</h1>
-          <p className="mt-1 text-[13px] text-slate-500">{subtitle}</p>
+          <h1 className="text-[22px] font-semibold tracking-tight">{title}</h1>
+          <p className="mt-1 text-[14.5px] text-slate-500">{subtitle}</p>
           <div className="mt-5">{children}</div>
         </div>
-        <p className="mt-4 flex items-center gap-1.5 text-[11.5px] text-slate-400"><ShieldCheck className="h-3.5 w-3.5" />Internal application. Access is logged.</p>
       </div>
     </div>
   )
@@ -28,7 +26,7 @@ function Frame({ title, subtitle, children }: { title: string; subtitle: string;
 function Field({ label, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[12.5px] font-medium text-slate-600 dark:text-slate-300">{label}</span>
+      <span className="mb-1 block text-[14px] font-medium text-slate-600">{label}</span>
       <input className="input" {...props} />
     </label>
   )
@@ -54,13 +52,13 @@ export default function Login() {
       <form onSubmit={submit} className="space-y-3.5">
         <Field label="Work e-mail" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
         {!forgot && <Field label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />}
-        {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">{err}</div>}
-        {sent && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12.5px] text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">{sent}</div>}
-        <button type="submit" disabled={busy} className="btn-primary w-full justify-center py-2">
+        {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[14px] text-red-700">{err}</div>}
+        {sent && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[14px] text-emerald-800">{sent}</div>}
+        <button type="submit" disabled={busy} className="btn-primary w-full justify-center min-h-11">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : forgot ? <KeyRound className="h-4 w-4" /> : <LogIn className="h-4 w-4" />}
           {forgot ? 'Request reset link' : 'Sign in'}
         </button>
-        <button type="button" onClick={() => { setForgot(!forgot); setErr(null); setSent(null) }} className="w-full text-center text-[12.5px] text-cobalt hover:underline">
+        <button type="button" onClick={() => { setForgot(!forgot); setErr(null); setSent(null) }} className="w-full text-center text-[14px] text-cobalt hover:underline">
           {forgot ? 'Back to sign in' : 'Forgot password?'}
         </button>
       </form>
@@ -83,14 +81,14 @@ export function ResetPassword() {
   return (
     <Frame title="Choose a new password" subtitle="At least 10 characters with letters and digits. All other sessions will be signed out.">
       {done ? (
-        <div className="space-y-3"><p className="text-[13px] text-emerald-700 dark:text-emerald-300">Password updated.</p><button className="btn-primary w-full justify-center" onClick={() => navigate('/')}>Continue to sign in</button></div>
+        <div className="space-y-3"><p className="text-[14.5px] text-emerald-700">Password updated.</p><button className="btn-primary w-full justify-center" onClick={() => navigate('/')}>Continue to sign in</button></div>
       ) : (
         <form onSubmit={submit} className="space-y-3.5">
           <Field label="New password" type="password" autoComplete="new-password" required minLength={10} value={pw} onChange={(e) => setPw(e.target.value)} />
           <Field label="Confirm new password" type="password" autoComplete="new-password" required value={pw2} onChange={(e) => setPw2(e.target.value)} />
-          {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700">{err}</div>}
-          <button type="submit" className="btn-primary w-full justify-center py-2" disabled={!token}>Set password</button>
-          {!token && <p className="text-[12px] text-red-600">This link is missing its reset token.</p>}
+          {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[14px] text-red-700">{err}</div>}
+          <button type="submit" className="btn-primary w-full justify-center min-h-11" disabled={!token}>Set password</button>
+          {!token && <p className="text-[14px] text-red-600">This link is missing its reset token.</p>}
         </form>
       )}
     </Frame>
@@ -114,9 +112,9 @@ export function ChangePassword({ forced }: { forced?: boolean }) {
         <Field label="Current password" type="password" autoComplete="current-password" required value={cur} onChange={(e) => setCur(e.target.value)} />
         <Field label="New password" type="password" autoComplete="new-password" required minLength={10} value={pw} onChange={(e) => setPw(e.target.value)} />
         <Field label="Confirm new password" type="password" autoComplete="new-password" required value={pw2} onChange={(e) => setPw2(e.target.value)} />
-        {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700">{err}</div>}
-        <button type="submit" className="btn-primary w-full justify-center py-2">Update password</button>
-        <button type="button" onClick={() => void logout()} className="w-full text-center text-[12.5px] text-slate-500 hover:underline">Sign out</button>
+        {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[14px] text-red-700">{err}</div>}
+        <button type="submit" className="btn-primary w-full justify-center min-h-11">Update password</button>
+        <button type="button" onClick={() => void logout()} className="w-full text-center text-[14px] text-slate-500 hover:underline">Sign out</button>
       </form>
     </Frame>
   )

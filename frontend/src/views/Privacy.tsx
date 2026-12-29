@@ -19,20 +19,17 @@ export default function Privacy() {
   const [ask, setAsk] = useState(false)
   const { toast } = useUi()
   const { data: log } = useApi<{ items: { at: string; by: string; receipt: string; rows_changed: number; remaining: number }[]; blocked: number }>('/api/privacy/log')
-  const { data: sample } = useApi<{ contacts: { email: string }[] }>('/api/snapshot/1')
   const find = async (who: string) => { setErr(null); setR(null); setD(null); try { setD(await post<Found>('/api/privacy/find', { identifier: who })) } catch (e) { setErr((e as Error).message) } }
   const submit = (e: FormEvent) => { e.preventDefault(); void find(q) }
   const erase = async (reason: string) => {
     if (!d) return
     try { setR(await post<Receipt>('/api/privacy/erase', { identifier: d.identifier, reason })); setD(null); setQ(''); bumpData() } catch (e) { toast((e as Error).message, 'err') }
   }
-  const eg = sample?.contacts[0]?.email
   return (
-    <div className="mx-auto max-w-3xl">
-      <h1 className="text-[24px] font-semibold tracking-tight">Find or delete a person</h1>
+    <div className="max-w-3xl">
+      <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.01em] sm:text-[30px]">Find or delete a person</h1>
       <p className="mt-1 text-[14.5px] text-slate-600 dark:text-slate-300">For requests under the Digital Personal Data Protection Act 2023. Finds one person in every table, removes them, then searches again to prove it.</p>
       <form onSubmit={submit} className="mt-4 flex gap-2"><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="E-mail or phone number" placeholder="Their e-mail or phone number" className="input h-11 text-[16px]" /><button className="btn-primary px-4" disabled={!q.trim()}>Find</button></form>
-      {eg && !d && !r && <button className="mt-2 text-[13.5px] text-cobalt hover:underline dark:text-blue-300" onClick={() => { setQ(eg); void find(eg) }}>Try with {eg}</button>}
       {err && <p className="mt-3 text-[14px] text-alert">{err}</p>}
       {r && (
         <div className="card mt-5 p-4" role="status">

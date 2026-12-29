@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 
 import urllib.request
 from collections import defaultdict
@@ -12,9 +13,13 @@ from datetime import date
 from typing import Any
 
 from . import database as db
+from . import places
+from .entity_resolution import CITY_ALIASES
 from .gstin_utils import HONESTY_BADGE
+from .knowledge import KnowledgeGraph
 from .pipeline import State
-from .seed_data import CATALOG, HUBS, REFERENCE_DATE, list_price
+from .dataset import CATALOG, INDUSTRIES, is_sample, list_price, on_change, today
+from .seed_data import HUBS
 
 NANO, NX, AGX = "JETSON-ORIN-NANO-SUPER", "JETSON-ORIN-NX-16", "JETSON-AGX-ORIN-64"
 JETSONS = {NANO, NX, AGX}
@@ -25,7 +30,7 @@ DRONE_SKUS = {"TR-0615-BLDC-4PK", "DRONE-SURVEY-KIT"}
 def days_ago(d: str | None) -> int:
     if not d:
         return 10_000
-    return (REFERENCE_DATE - date.fromisoformat(d[:10])).days
+    return (today() - date.fromisoformat(d[:10])).days
 
 
 def inr(v: float) -> str:
@@ -51,7 +56,69 @@ def _urgency(age: int) -> str:
     return "Quarterly"
 
 
-def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
+def _peer_pattern(acc: dict[str, Any], kg: KnowledgeGraph, already: set[str]) -> dict[str, Any] | None:
+    """What most similar customers buy and this one does not. Similar: same industry and at least one product in common."""
+    mine = {s["sku"]: s for s in acc["skus"]}
+    peers = kg.similar(acc["account_id"], acc["vertical"], mine)
+    if len(peers) < MIN_PEERS:
+        return None
+    best = None
+    for sku in CATALOG:
+        if sku in mine or sku in already:
+            continue
+        users = peers & kg.buyers([sku])
+        share = len(users) / len(peers)
+        usual = len(kg.buyers([sku]) & kg.ids()) / len(kg.ids())
+        if len(users) >= MIN_PEERS and share >= PEER_SHARE and share >= PEER_LIFT * usual and (best is None or (share, share / usual) > best[0]):
+            best = ((share, share / usual), sku, users, usual)
+    if not best:
+        return None
+    (share, _), sku, ids, usual = best
+    users = sorted(kg.accounts(only=ids), key=lambda a: (-a["lifetime_revenue"], a["account_id"]))
+    shared = next(s for s in mine if any(s == k["sku"] for u in users for k in u["skus"]))
+    bought = [next(k for k in u["skus"] if k["sku"] == sku) for u in users]
+
+    def first(a: dict[str, Any], what: set[str]) -> str:
+        return min(i["date"] for i in a["invoices"] if any(l["sku"] in what for l in i["lines"]))
+    later = sum(1 for u in users if first(u, {sku}) > first(u, set(mine)))
+    units = max(1, round(statistics.median(b["qty"] / b["orders"] for b in bought)))
+    age = days_ago(acc["last_order_date"])
+    return {
+        "rule": "PEER_PATTERN", "title": "Similar Customers Buy This",
+        "rationale": f"{len(users)} of {len(peers)} similar {acc['vertical']} customers (same industry, at least one product in common) also buy "
+                     f"{CATALOG[sku]['name'].split(' (')[0]}, against {usual:.0%} of all customers. They have not."
+                     + (f" {later} of the {len(users)} bought it after a product they share." if later else ""),
+        "trigger_evidence": mine[shared]["evidence"][:1] + [b["evidence"][0] for b in bought[:4]],
+        "peers": [{"account_id": u["account_id"], "name": u["name"]} for u in users[:4]],
+        "recommended": [sku_card(sku)], "est_value": round(units * list_price(sku), 2),
+        "urgency": "Near-Term 30-60d" if age <= 60 else "Quarterly", "confidence": round(min(0.8, 0.35 + 0.35 * share + 0.02 * len(users)), 2),
+    }
+
+
+def _external_demand(acc: dict[str, Any], already: set[str]) -> dict[str, Any] | None:
+    """A tender or an import record that names something we supply."""
+    news = sorted((p for p in acc["public_signals"] if p["kind"] in ("Tender", "Import") and days_ago(p["date"]) <= 120), key=lambda p: days_ago(p["date"]))
+    for p in news:
+        text = f"{p['title']} {p['excerpt'] or ''}".lower()
+        skus = list(dict.fromkeys(s[0] for term, _, s in PRODUCT_TERMS if s[0] not in already and re.search(r"(?<![\w-])" + re.escape(term) + r"s?(?![\w])", text)))[:1 if p["kind"] == "Import" else 3]
+        if not skus:
+            continue
+        n = max(0, days_ago(p["date"]))
+        why = (f"\"{p['title']}\" ({n} days ago). The tender names products we supply, so they need prices before they bid or deliver." if p["kind"] == "Tender" else
+               f"\"{p['title']}\" ({n} days ago). They buy this from abroad today. We can quote the same kind of product with a GST invoice and local support.")
+        return {
+            "rule": "EXTERNAL_DEMAND", "title": "Tender or Import Demand", "rationale": why, "trigger_evidence": [p["ev"]],
+            "recommended": [sku_card(s) for s in skus], "est_value": round(sum(list_price(s) * (4 if list_price(s) < 100000 else 1) for s in skus), 2),
+            "urgency": _urgency(n), "confidence": round(min(0.85, 0.45 + 0.35 * float(p.get("confidence") or 0.7)), 2),
+        }
+    return None
+
+
+MIN_PEERS = 3  # fewer than this is an anecdote, not a pattern
+PEER_SHARE, PEER_LIFT = 0.6, 1.5  # most similar customers buy it, and clearly more often than customers in general
+
+
+def account_signals(acc: dict[str, Any], kg: KnowledgeGraph) -> list[dict[str, Any]]:
     if acc["kind"] != "account":
         return []
     skus = {s["sku"]: s for s in acc["skus"]}
@@ -59,7 +126,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
     recent_triggers = [p for p in acc["public_signals"] if p["kind"] in ("Funding", "Hiring") and days_ago(p["date"]) <= 120]
 
     # Rule 1: Prototyping -> Production upgrade
-    if NANO in skus and NX not in skus and AGX not in skus and recent_triggers:
+    if NANO in skus and NX not in skus and AGX not in skus and recent_triggers and {NX, AGX, "SVC-PCB-STACK"} <= set(CATALOG):
         trig = sorted(recent_triggers, key=lambda p: days_ago(p["date"]))
         age = days_ago(trig[0]["date"])
         units = max(4, min(24, skus[NANO]["qty"]))
@@ -75,7 +142,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         })
     # Rule 2: Perception stack completion
     has_compute = [s for s in skus if s in JETSONS or s == "COBOT-6DOF-KIT"]
-    if has_compute and not (VISION & set(skus)):
+    if has_compute and not (VISION & set(skus)) and VISION <= set(CATALOG):
         units = max(2, min(8, sum(skus[s]["qty"] for s in has_compute)))
         value = units * (list_price("ARDUCAM-STEREO-IND") + list_price("LIDAR-SS-2D3D"))
         age = days_ago(acc["last_order_date"])
@@ -90,7 +157,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
         })
     # Rule 3: Drone fleet scaling
     drone_invoices = [i for i in acc["invoices"] if any(l["sku"] in DRONE_SKUS for l in i["lines"])]
-    if len(drone_invoices) >= 2:
+    if len(drone_invoices) >= 2 and {"SVC-BULK-SOURCING", "SVC-3DP-BATCH"} <= set(CATALOG):
         age = days_ago(drone_invoices[-1]["date"])
         value = list_price("SVC-BULK-SOURCING") + 2 * list_price("SVC-3DP-BATCH")
         out.append({
@@ -104,7 +171,7 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
     # Rule 4: Lab & turnkey expansion
     grants = [p for p in acc["public_signals"] if p["kind"] in ("Grant",) or
               (acc["vertical"].startswith("STEAM") and p["kind"] == "Launch")]
-    if grants:
+    if grants and {"SVC-BUILDBOX", "YIHUA-938D"} <= set(CATALOG):
         g = sorted(grants, key=lambda p: days_ago(p["date"]))[0]
         value = 2 * list_price("SVC-BUILDBOX") + 6 * list_price("YIHUA-938D")
         out.append({
@@ -115,6 +182,11 @@ def account_signals(acc: dict[str, Any]) -> list[dict[str, Any]]:
             "est_value": round(value, 2), "urgency": _urgency(days_ago(g["date"])),
             "confidence": round(min(0.92, 0.6 + 0.3 * float(g.get("confidence") or 0.7)), 2),
         })
+    # Rules 5 and 6 only add what the rules above have not already suggested.
+    for rule in (lambda had: _external_demand(acc, had), lambda had: _peer_pattern(acc, kg, had)):
+        found = rule({r["sku"] for s in out for r in s["recommended"]})
+        if found:
+            out.append(found)
     critical = [t for t in acc["tickets"] if t["severity"] == "Critical" and t["status"] != "Resolved"]
     for i, s in enumerate(out):
         s["id"] = f"SIG-{acc['account_id']:03d}-{i + 1}"
@@ -138,7 +210,7 @@ _URG_ORDER = {"Immediate 0-30d": 0, "Near-Term 30-60d": 1, "Quarterly": 2}
 
 
 def next_need_signals(state: State) -> dict[str, Any]:
-    sigs = [s for a in state.active_accounts() for s in account_signals(a)]
+    sigs = [s for a in state.graph.accounts() for s in account_signals(a, state.graph)]
     sigs.sort(key=lambda s: (s["gate"] is not None, _URG_ORDER[s["urgency"]], -s["confidence"] * s["est_value"]))
     by_rule: dict[str, int] = defaultdict(int)
     for s in sigs:
@@ -181,28 +253,37 @@ def _llm_enhance(markdown: str) -> dict[str, Any] | None:
     return None
 
 
+def _day(d: str | None) -> str:
+    return date.fromisoformat(d[:10]).strftime("%d %b %Y").lstrip("0") if d else "a date we do not have"
+
+
+def _when(d: str | None) -> str:
+    n = max(0, days_ago(d))
+    return "today" if n == 0 else "yesterday" if n == 1 else f"{n} days ago"
+
+
 def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[str, Any] | None:
-    acc = state.accounts.get(account_id)
+    acc = state.graph.account(account_id)
     if not acc:
         return None
-    signals = account_signals(acc)
+    signals = account_signals(acc, state.graph)
     open_issues = [t for t in acc["tickets"] if t["status"] != "Resolved" and t["severity"] in ("High", "Critical")]
     open_rfqs = [r for r in acc["rfqs"] if r["status"] in ("Open", "Abandoned BOM")]
     quotes = [r for r in acc["rfqs"] if r["status"] == "Quoted"]
     top = acc["categories"][:3]
     last_inv = acc["invoices"][-1] if acc["invoices"] else None
-    pub = acc["public_signals"][0] if acc["public_signals"] else None
+    pub = next((p for p in acc["public_signals"] if p["kind"] != "Import"), None)  # nobody is congratulated on a customs entry
 
     hook_parts, hook_ev = [], []
     if pub:
-        hook_parts.append(f"Congratulate them on \"{pub['title']}\" ({days_ago(pub['date'])} days ago).")
+        hook_parts.append(f"Congratulate them on \"{pub['title']}\" ({_when(pub['date'])}).")
         hook_ev.append(pub["ev"])
     if last_inv:
         names = ", ".join(l["name"].split(" (")[0] for l in last_inv["lines"][:2])
-        hook_parts.append(f"Ask how the last order is working out: {names} ({inr(last_inv['amount'])}, {last_inv['date']}).")
+        hook_parts.append(f"Ask how the last order is working out: {names} ({inr(last_inv['amount'])}, {_day(last_inv['date'])}).")
         hook_ev.append(last_inv["ev"])
     if not hook_parts:
-        hook_parts.append(f"Introduce what Think Robotics supplies for {acc['vertical']} teams.")
+        hook_parts.append(f"Introduce what we supply for {acc['vertical']} teams." if acc["vertical"] != "Unclassified" else "Introduce what we supply, and ask what they build.")
     opening = {"text": " ".join(hook_parts), "evidence": hook_ev}
 
     questions = []
@@ -214,25 +295,32 @@ def account_brief(state: State, account_id: int, enhance: bool = False) -> dict[
     if any(s["sku"] in DRONE_SKUS for s in acc["skus"]):
         questions.append({"text": "How many airframes are you building per month, and where are motors/frames sourced today?", "evidence": [s["evidence"][0] for s in acc["skus"] if s["sku"] in DRONE_SKUS]})
     if len(acc["gstin_branches"]) > 1:
-        questions.append({"text": f"Does procurement for the {', '.join(b['state_name'] for b in acc['gstin_branches'][1:])} branch(es) run centrally from {acc['gstin_branches'][0]['state_name']}?",
+        questions.append({"text": f"Does procurement for the {', '.join(b['state_name'] for b in acc['gstin_branches'][1:])} offices run centrally from {acc['gstin_branches'][0]['state_name']}?",
                           "evidence": [f"EV-{state.records[b['record_ids'][0]]['seq']:04d}" for b in acc["gstin_branches"]]})
     if open_rfqs:
-        questions.append({"text": f"RFQ {open_rfqs[0]['rfq_no']} is still {open_rfqs[0]['status'].lower()}. What is holding the decision?", "evidence": [open_rfqs[0]["ev"]]})
+        questions.append({"text": f"Their enquiry {open_rfqs[0]['rfq_no']} is still open. What is holding the decision?", "evidence": [open_rfqs[0]["ev"]]})
     for q in questions:
         q["evidence"] = list(dict.fromkeys(q["evidence"]))
-    if not questions:
-        questions.append({"text": f"What does the 2027 roadmap for your {acc['vertical']} programme look like?", "evidence": [acc["lineage"].get("vertical", {}).get("source_record_id", acc["record_ids"][0])]})
+    if len(questions) < 3:
+        from . import needs  # it reads this module
+        asked = {"REORDER": "Is it time for more {}?", "ALSO_BUY": "Do you also need {}? Similar customers bought it.", "NEWS": "Does the news mean you need {}?", "ENGINEER": "Is {} the next step for you?"}
+        for n in needs.for_account(state, acc, 3):
+            if n["kind"] in asked and len(questions) < 3:
+                questions.append({"text": asked[n["kind"]].format(n["name"]), "evidence": n["reasons"][0]["evidence"][:3]})
+        if len(questions) < 3:
+            first = acc["record_ids"][0]
+            questions.append({"text": "Which projects are planned for the next three months, and who decides on parts?", "evidence": [f"EV-{state.records[first]['seq']:04d}"]})
 
     risks = []
     for t in open_issues:
-        risks.append({"text": f"Unresolved {t['severity']} ticket {t['ticket_no']}: {t['subject']}. Get a resolution ETA from support before any upsell.", "evidence": [t["ev"]]})
+        risks.append({"text": f"Open problem, {t['severity'].lower()} ({t['ticket_no']}): {t['subject']}. Get a date from support before you sell more.", "evidence": [t["ev"]]})
     for i in acc["invoices"]:
         if i["payment_status"] == "Overdue":
-            risks.append({"text": f"Invoice {i['invoice_no']} ({inr(i['amount'])}) is overdue. Align with finance before quoting new credit terms.", "evidence": [i["ev"]]})
+            risks.append({"text": f"Invoice {i['invoice_no']} ({inr(i['amount'])}) is overdue. Talk to finance before you offer credit.", "evidence": [i["ev"]]})
     if days_ago(acc["last_order_date"]) > 180 and acc["invoices"]:
-        risks.append({"text": f"No order since {acc['last_order_date']}. Check who owns the budget now.", "evidence": [acc["invoices"][-1]["ev"]]})
+        risks.append({"text": f"No order since {_day(acc['last_order_date'])}. Check who owns the budget now.", "evidence": [acc["invoices"][-1]["ev"]]})
     if not risks:
-        risks.append({"text": "No open friction: no High/Critical tickets and no overdue invoices.", "evidence": [t["ev"] for t in acc["tickets"][:1]]})
+        risks.append({"text": "Nothing serious: no urgent support ticket and no overdue invoice.", "evidence": [t["ev"] for t in acc["tickets"][:1]]})
 
     cross = [{"text": f"{s['title']}: {', '.join(r['name'] for r in s['recommended'])} (~{inr(s['est_value'])}, {s['urgency']})"
                       + (". Hold this until support is resolved" if s["gate"] else ""),
@@ -274,7 +362,6 @@ def brief_markdown(acc: dict[str, Any], prep: dict[str, Any], signals: list[dict
     lines += [f"{i + 1}. {q['text']}{cite(q['evidence'])}" for i, q in enumerate(prep["discovery_questions"])]
     lines += ["", "## Risk Mitigation"] + [f"- {r['text']}{cite(r['evidence'])}" for r in prep["risk_mitigation"]]
     lines += ["", "## Cross-Sell Pitch"] + [f"- {c['text']}{cite(c['evidence'])}" for c in prep["cross_sell"]]
-    lines += ["", "_Synthetic demo data — CODERED '26 · Think Robotics PS-01_"]
     return "\n".join(lines)
 
 
@@ -288,6 +375,7 @@ GEO_TERMS: list[tuple[str, dict[str, str]]] = [
     ("guindy", {"kind": "pin", "value": "600032", "label": "Guindy 600032"}),
     ("tamil nadu", {"kind": "state", "value": "33", "label": "Tamil Nadu (33)"}),
     ("uttar pradesh", {"kind": "state", "value": "09", "label": "Uttar Pradesh (09)"}),
+    ("new delhi", {"kind": "state", "value": "07", "label": "Delhi (07)"}),
     ("delhi ncr", {"kind": "region", "value": "NCR", "label": "NCR"}),
     ("karnataka", {"kind": "state", "value": "29", "label": "Karnataka (29)"}),
     ("maharashtra", {"kind": "state", "value": "27", "label": "Maharashtra (27)"}),
@@ -321,18 +409,120 @@ PRODUCT_TERMS: list[tuple[str, str, list[str]]] = [
     ("bulk sourcing", "Bulk Sourcing", ["SVC-BULK-SOURCING"]), ("sourcing", "Bulk Sourcing", ["SVC-BULK-SOURCING"]),
     ("lcd", "Round LCD Display", ["WS-071-DUAL-EYE-LCD"]), ("display", "Round LCD Display", ["WS-071-DUAL-EYE-LCD"]),
 ]
-VERTICAL_TERMS = [("warehouse", "Warehouse AMR"), ("amr", "Warehouse AMR"), ("agri", "Agri-Drones"),
+# Words people use for a whole product category.
+CATEGORY_TERMS = {
+    "Edge AI Compute": ["edge ai compute", "edge ai", "edge-ai", "ai compute"],
+    "Dev Boards & Displays": ["dev board", "development board", "single board computer", "sbc", "microcontroller"],
+    "Vision & LiDAR": ["vision", "sensor", "perception"],
+    "Robotic Arms": ["robot arm"],
+    "Tools & Soldering": ["tool"],
+    "Fabrication Services": ["fabrication service", "fabrication"],
+}
+PRODUCT_TERMS[:0] = [("3d printing service", "3D Printing", ["SVC-3DP-BATCH"]), ("3d printing", "3D Printing", ["SVC-3DP-BATCH"])]
+PRODUCT_TERMS += [(t, cat, sorted(k for k, c in CATALOG.items() if c["category"] == cat)) for cat, terms in CATEGORY_TERMS.items() for t in terms]
+VERTICAL_TERMS = [("industrial automation", "Factory Automation"), ("warehouse", "Warehouse AMR"), ("amr", "Warehouse AMR"), ("agri", "Agri-Drones"),
                   ("factory", "Factory Automation"), ("automation", "Factory Automation"), ("defence", "Defense/Aerospace R&D"),
                   ("defense", "Defense/Aerospace R&D"), ("aerospace", "Defense/Aerospace R&D"),
                   ("university", "STEAM/University Robotics Labs"), ("steam", "STEAM/University Robotics Labs"),
                   ("college", "STEAM/University Robotics Labs"), ("medical", "Medical Robotics"), ("surgical", "Medical Robotics")]
 TRIGGER_TERMS = [("funding", "Funding"), ("funded", "Funding"), ("raised", "Funding"), ("series a", "Funding"),
-                 ("hiring", "Hiring"), ("grant", "Grant"), ("tender", "Tender"), ("launch", "Launch")]
+                 ("hiring", "Hiring"), ("grant", "Grant"), ("tender", "Tender"), ("launch", "Launch"), ("import", "Import"), ("imports", "Import"), ("importing", "Import"), ("importers", "Import")]
 STOP = {"accounts", "account", "buying", "buy", "buyers", "buyer", "customers", "customer", "with", "and", "or", "in", "from",
         "the", "who", "that", "have", "has", "recent", "open", "orders", "order", "spend", "spending", "spent", "no", "without",
         "of", "for", "a", "an", "any", "all", "show", "me", "list", "find", "tickets", "ticket", "support", "companies", "company",
         "labs", "lab", "plus", "&", "on", "at", "to", "is", "are", "than", "more", "less", "above", "below", "over", "under",
         "purchases", "purchased", "products", "product", "lifetime", "revenue", "value", "which", "where", "whose", "since", "last", "past", "days", "months", "complaints", "complaint", "lakh", "lakhs", "crore", "rs", "inr", "₹", "bought", "region", "hub", "hubs", "unresolved", "issues", "rma", "ltd", "pvt"}
+
+
+STOP |= {"pin", "pins", "pincode", "pincodes", "code", "codes", "district", "districts", "top", "best", "biggest", "largest", "highest", "near",
+         "nearby", "around", "within", "across", "by", "please", "give", "need", "want", "our", "my", "i", "we", "do", "does", "get", "see", "visit", "call"}
+# Say nothing once an industry or product is already understood: 'warehouse robots', 'medical robotics companies'.
+FILLER = {"robot", "robots", "robotic", "robotics", "firm", "firms", "maker", "makers", "manufacturer", "manufacturers", "startup", "startups",
+          "industry", "industries", "sector", "segment", "business", "businesses", "city", "state", "area", "areas"}
+
+
+# One-word cities and states a misspelling may stand for, with the older names people still type.
+_CITIES = {t: g for t, g in GEO_TERMS if " " not in t and len(t) > 3 and g["kind"] != "pin"}
+_CITIES |= {old: _CITIES[new] for old, new in CITY_ALIASES.items() if new in _CITIES}
+_LONG_CITIES = {t: g for t, g in _CITIES.items() if len(t) > 4}  # 'prune' is a word, not Pune
+
+# "without lidar", "but not lidar", "haven't bought any lidar yet". Only the words listed here may stand between the "not" and the
+# product, so a place, an industry or "not only" after it is never swallowed.
+_TERM, _NOT_PRODUCT = "", re.compile("")
+_BASE_PRODUCTS, _BASE_VERTICALS = list(PRODUCT_TERMS), list(VERTICAL_TERMS)
+_COMMON_WORDS = {"kit", "kits", "module", "board", "boards", "service", "services", "pack", "set", "sets", "unit", "units", "pro", "plus", "mini", "new", "for", "and", "with", "the", "industrial",
+                 "smart", "digital", "standard", "type", "model", "series", "size", "other", "others", "general", "misc", "system", "systems", "robot", "robots", "robotics", "robotic"}
+
+
+_ALSO = {"cobot": r"cobot|collaborative", "drone": r"drone|uav|propeller|flight controller", "stereo": r"stereo|depth cam"}
+
+
+def _vocabulary() -> None:
+    """The words a question may use for a product or an industry, from the catalogue in use."""
+    global _TERM, _NOT_PRODUCT
+    terms = [(t, label, [k for k in skus if k in CATALOG]) for t, label, skus in _BASE_PRODUCTS]
+    terms = [t for t in terms if t[2]]
+    known = {t for t, _, _ in terms}
+    if not is_sample():
+        by_cat: dict[str, list[str]] = defaultdict(list)
+        by_word: dict[str, list[str]] = defaultdict(list)
+        for sku, c in list(CATALOG.items())[:1500]:
+            by_cat[c["category"]].append(sku)
+            for t in {c["name"].lower(), sku.lower()}:
+                if t not in known and len(t) > 2:
+                    known.add(t); terms.append((t, c["name"], [sku]))
+            for w in set(re.findall(r"[a-z][a-z0-9-]{2,}", c["name"].lower())) - _COMMON_WORDS - STOP:
+                by_word[w].append(sku)
+        for cat, skus in by_cat.items():
+            for t in {cat.lower(), cat.lower().rstrip("s")}:
+                if cat != "Other" and t not in known:
+                    known.add(t); terms.append((t, cat, sorted(skus)))
+        # everyday words for things the price list names differently: "lidar" for RPLIDAR, "cobot" for a collaborative arm
+        for t, label, _ in _BASE_PRODUCTS:
+            also = _ALSO.get(t, re.escape(t) if t.isalpha() and len(t) >= 4 else None)
+            skus = [k for k, c in CATALOG.items() if also and re.search(also, c["name"], re.I)]
+            if t not in known and skus:
+                known.add(t); terms.append((t, label, skus))
+        for w, skus in by_word.items():
+            if w not in known and len(skus) <= max(3, len(CATALOG) // 3):
+                known.add(w); terms.append((w, CATALOG[skus[0]]["name"] if len(skus) == 1 else w.title(), sorted(skus)))
+        terms.sort(key=lambda t: -len(t[0]))
+    PRODUCT_TERMS[:] = terms
+    fields = [(t, v) for t, v in _BASE_VERTICALS if is_sample() or v in INDUSTRIES]
+    if not is_sample():
+        words: dict[str, set[str]] = defaultdict(set)
+        for v in INDUSTRIES:
+            fields.append((v.lower(), v))
+            for w in set(re.findall(r"[a-z]{4,}", v.lower())) - _COMMON_WORDS - STOP:
+                words[w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w].add(v)
+        fields += [(w, next(iter(vs))) for w, vs in words.items() if len(vs) == 1]
+        fields = sorted(dict.fromkeys(fields), key=lambda f: -len(f[0]))
+    VERTICAL_TERMS[:] = fields
+    _TERM = r"(?:" + "|".join(re.escape(t) for t in sorted({t for t, _, _ in PRODUCT_TERMS} or {"\0"}, key=lambda t: (-len(t), t))) + r")s?(?![\w])"
+    _NOT_PRODUCT = re.compile(
+        r"(?:\bbut\s+)?\b(?:(?:no|not|without|never|except|excluding|(?:do|does|did|have|has|had|are|is)n['\u2019]?t)\s+|non[\s-]+)"
+        r"(?:(?:yet|ever|been|have|has|had|buy|buys|buying|bought|purchase|purchases|purchased|purchasing|order|orders|ordered|ordering|of|for|any|a|an|the|our|new|recent|industrial|2d|3d)\s+)*"
+        r"(" + _TERM + r"(?:(?:\s*,\s*|\s+)(?:(?:or|and|nor)\s+)?(?:any\s+)?" + _TERM + r")*)"
+        r"(?:\s+(?:kit|module|station|sensor|board|camera|service|device|product|order|purchase)s?\b)?(?:\s+(?:yet|before|so far)\b)?")
+
+
+on_change(_vocabulary)
+
+
+# "customers not in agri", "everyone except colleges"
+_NOT_FIELD = re.compile(r"(?:\bbut\s+)?\b(?:not|non|except|excluding|without|outside|other than|apart from)[\s-]+(?:(?:in|from|of|for|the|any|customers?|companies|firms)\s+)*$")
+# "have not ordered in 6 months", "no orders for 90 days", "quiet since a year"
+_QUIET = re.compile(r"\b(?:(?:not|no|never|nothing|without|haven['\u2019]?t|hasn['\u2019]?t|didn['\u2019]?t|did not|stopped)\s+(?:(?:have|has|had|been|yet|ever|placed?|placing|made|given|an?|any|new|single|fresh|recent)\s+)*(?:order\w*|b[ou]\w*y\w*|bought|purchas\w*)(?:\s+(?:anything|from us|again))*|quiet|silent|inactive|dormant)"
+                    r"\s+(?:in|for|since|over|within|from)?\s*(?:the\s+)?(?:last|past|more than|over)?\s*(\d{1,4}|an?|two|three|six|nine)?\s*(day|week|month|year)s?\b")
+_NUMBER = {"a": 1, "an": 1, "two": 2, "three": 3, "six": 6, "nine": 9, None: 1}
+
+
+def _products_in(text: str) -> list[tuple[str, list[str]]]:
+    """Products named in ``text``. In 'jetson orin nano' only the exact one counts, not the whole Jetson family."""
+    said: list[tuple[str, list[str]]] = []
+    for m in re.finditer(r"(?<![\w-])" + _TERM, text):
+        said += [(label, skus) for term, label, skus in PRODUCT_TERMS if m.group(0) in (term, term + "s")][:1]
+    return [x for i, x in enumerate(said) if x not in said[:i] and not any(set(y[1]) < set(x[1]) for y in said)]
 
 
 def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
@@ -354,45 +544,62 @@ def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
         kind = "min_spend" if op in (">", ">=", "above", "over", "more than", "at least") else "max_spend"
         facets.append({"type": kind, "value": val, "label": f"Spend {'≥' if kind == 'min_spend' else '≤'} {inr(val)}"})
         take(*m.span())
+    m = _QUIET.search(q)
+    if m:
+        n = int(m.group(1)) if (m.group(1) or "").isdigit() else _NUMBER[m.group(1)]
+        days = n * {"day": 1, "week": 7, "month": 30, "year": 365}[m.group(2)]
+        facets.append({"type": "not_ordered_days", "value": days, "label": f"No order in the last {n} {m.group(2)}{'s' if n > 1 else ''}"})
+        take(*m.span())
+    m = re.search(r"\b(?:overdue|unpaid|outstanding(?=\s+(?:payments?|invoices?|bills?|dues))|not paid|haven['\u2019]?t paid|owes?|owing)\b(?:\s+(?:us|payments?|invoices?|bills?|money|dues))*|\b(?:pending|late)\s+(?:payments?|invoices?|bills?|dues)\b|\bpayments?\s+(?:pending|due|late|overdue)\b", q)
+    if m:
+        facets.append({"type": "overdue", "value": True, "label": "Payment overdue"})
+        take(*m.span())
     # negated products
-    for m in re.finditer(r"\b(?:no|without|never bought|not buying)\s+((?:[\w\-]+\s*){1,3})", q):
-        span_txt = m.group(1)
-        for term, label, skus in PRODUCT_TERMS:
-            if term in span_txt:
-                facets.append({"type": "exclude_product", "value": skus, "label": f"No {label} orders"})
+    for m in _NOT_PRODUCT.finditer(q):
+        for label, skus in _products_in(m.group(1)):
+            facets.append({"type": "exclude_product", "value": skus, "label": f"No {label} orders"})
+        take(*m.span())
+    fields: list[tuple[int, int, str]] = []
+    for term, vert in VERTICAL_TERMS:  # "drone companies" are companies in that industry, not buyers of drones
+        for m in re.finditer(r"\b" + re.escape(term) + r"\w*(?=\s+(?:companies|company|firms?|makers?|manufacturers?|start-?ups?|industry|sector|businesses)\b)", q):
+            if free(*m.span()):
+                fields.append((*m.span(), vert))
                 take(*m.span())
-                break
     for term, label, skus in PRODUCT_TERMS:
         for m in re.finditer(r"(?<![\w-])" + re.escape(term) + r"s?(?![\w])", q):
             if free(*m.span()):
                 if not any(f["type"] == "product" and f["label"] == label for f in facets):
                     facets.append({"type": "product", "value": skus, "label": label})
                 take(*m.span())
+    words = [w for w in re.findall(r"[^\s,.;:!?()]+", q) if w not in STOP]
+    only_place = " ".join(words) in places.districts()
+    spots = places.parse(q, free, take, only_place)
+    geo_at = len(facets)
     for term, geo in GEO_TERMS:
         for m in re.finditer(r"\b" + re.escape(term) + r"\b", q):
             if free(*m.span()):
-                if not any(f["type"] == "geo" and f["value"] == geo for f in facets):
-                    facets.append({"type": "geo", "value": geo, "label": geo["label"]})
+                spots.append((geo, *m.span()))
                 take(*m.span())
     for term, vert in VERTICAL_TERMS:
         for m in re.finditer(r"\b" + re.escape(term) + r"\w*", q):
             if free(*m.span()):
-                if not any(f["type"] == "vertical" and f["value"] == vert for f in facets):
-                    facets.append({"type": "vertical", "value": vert, "label": vert})
+                fields.append((*m.span(), vert))
                 take(*m.span())
+    no, end = False, 0
+    for start, stop, vert in sorted(fields):
+        said = _NOT_FIELD.search(q[:start])
+        if said:
+            take(*said.span())
+        no = bool(said) or no and bool(re.fullmatch(r"\s*(?:,|\bor\b|\band\b|\bnor\b)\s*(?:in\s+)?", q[end:start]))  # 'not in agri or medical'
+        kind, end = "exclude_vertical" if no else "vertical", stop
+        if not any(f["type"] == kind and f["value"] == vert for f in facets):
+            facets.append({"type": kind, "value": vert, "label": f"Not {vert}" if no else vert})
     for term, kind in TRIGGER_TERMS:
         for m in re.finditer(r"\b" + re.escape(term) + r"\b", q):
             if free(*m.span()):
                 if not any(f["type"] == "trigger" and f["value"] == kind for f in facets):
                     facets.append({"type": "trigger", "value": kind, "label": f"Recent {kind} (≤120d)"})
                 take(*m.span())
-    # explicit PIN codes
-    for m in re.finditer(r"\b([1-9]\d{5})\b", q):
-        if free(*m.span()):
-            geo = {"kind": "pin", "value": m.group(1), "label": f"PIN {m.group(1)}"}
-            if not any(f["type"] == "geo" and f["value"] == geo for f in facets):
-                facets.append({"type": "geo", "value": geo, "label": geo["label"]})
-            take(*m.span())
     # purchase date window
     m = re.search(r"\b(?:in the |within the )?(?:last|past)\s+(\d{1,4})\s*(day|days|month|months|year|years)\b", q)
     if m and free(*m.span()):
@@ -406,7 +613,9 @@ def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
         facets.append({"type": "purchased_since", "value": since, "label": f"Purchased since {since[:7]}"})
         take(*m.span())
     # customer status
-    if re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q):
+    if any(f["type"] == "not_ordered_days" for f in facets):
+        pass
+    elif re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q):
         facets.append({"type": "status", "value": "dormant", "label": "Dormant (no order in 180d)"})
         take(*re.search(r"\b(dormant|lapsed|inactive|churn\w*)\b", q).span())
     elif re.search(r"\bactive (customers?|accounts?|buyers?)\b", q):
@@ -417,11 +626,33 @@ def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
         take(*re.search(r"\b(no|without) (open )?(support )?(tickets?|complaints?|issues)\b", q).span())
     elif re.search(r"open (support )?tickets?|unresolved|support issues|\brma\b|open rma|complaints?", q):
         facets.append({"type": "open_tickets", "value": True, "label": "Open support tickets"})
+    # Words nobody has understood yet: a misspelt city anywhere, a misspelt district only after 'in', 'near' and the like.
+    guessed: dict[int, str] = {}
+    for m in re.finditer(r"[a-z]{5,}", q):
+        word = m.group(0)
+        if free(*m.span()) and word not in STOP and word not in FILLER and word not in places.districts():
+            before = re.search(r"\b(in|from|near|around|at|within|outside|except|excluding)\s+$", q[:m.start()])
+            geo = places.guess(word, _CITIES if before else _LONG_CITIES) or (places.guess(word, places.district_geos(), 10) if before else None)
+            if geo:
+                guessed[len(spots)] = word
+                new = re.search(r"\bnew\s+$", q[:m.start()])
+                spots.append((geo, new.start() if new and geo["value"] == "07" else m.start(), m.end()))
+                take(*spots[-1][1:])
+    out = places.excluded(q, spots, take)
+    geo_facets: list[dict[str, Any]] = []
+    for i, (geo, _, _) in enumerate(spots):
+        kind = "exclude_geo" if i in out else "geo"
+        if not any(f["type"] == kind and f["value"] == geo for f in geo_facets):
+            f = {"type": kind, "value": geo, "label": ("Not in " if i in out else "") + geo["label"]}
+            if i in guessed:
+                f.update(guessed=guessed[i], label=f"{f['label']} (you typed \"{guessed[i]}\")")
+            geo_facets.append(f)
+    facets[geo_at:geo_at] = geo_facets
     residual = []
     for m in re.finditer(r"[^\s]+", q):
         if free(*m.span()):
             tok = m.group(0).strip(",.;:!?()")
-            if tok and tok not in STOP and not re.fullmatch(r"[\d.]+|[<>=]+", tok):
+            if tok and tok not in STOP and not (tok in FILLER and facets) and not re.fullmatch(r"[<>=]+|\d+\.?", tok):
                 residual.append(tok)
     text_q = " ".join(residual)
     if text_q:
@@ -429,22 +660,28 @@ def parse_territory_query(text: str) -> tuple[list[dict[str, Any]], str]:
     return facets, text_q
 
 
-def _geo_match(acc: dict[str, Any], geo: dict[str, str]) -> bool:
-    if geo["kind"] == "region":
-        return acc["region"] == geo["value"]
-    if geo["kind"] == "city":
-        return (acc.get("city") or "") == geo["value"] or any(b.get("city") == geo["value"] for b in acc["gstin_branches"])
-    if geo["kind"] == "pin":
-        return acc.get("pin") == geo["value"] or any(b.get("pin") == geo["value"] for b in acc["gstin_branches"])
-    if geo["kind"] == "state":
-        return acc.get("state_code") == geo["value"] or any(b["state_code"] == geo["value"] for b in acc["gstin_branches"])
-    return False
+def _drop_unknown_words(conn: db.Conn, state: State, facets: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """A word found on no customer must not empty an otherwise clear question. It is left out and reported, never hidden.
+    When it is the whole question it stays, so nonsense still finds nobody."""
+    if all(f["type"] == "text" for f in facets):
+        return facets, []
+    out, ignored = [], []
+    for f in facets:
+        if f["type"] == "text":
+            known = [w for w in str(f["value"]).split() if any(a in state.accounts for a in db.fts_search(conn, w, 100_000))]
+            ignored += [w for w in str(f["value"]).split() if w not in known]
+            if not known:
+                continue
+            f = {**f, "value": " ".join(known), "label": f"Keyword: {' '.join(known)}"}
+        out.append(f)
+    return out, ignored
 
 
 def territory_query(conn: db.Conn, state: State, query: str = "",
                     facets: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if facets is None:
         facets, _ = parse_territory_query(query)
+    facets, ignored = _drop_unknown_words(conn, state, facets)
     text_terms = " ".join(str(f["value"]) for f in facets if f["type"] == "text")
     fts_q = db.sanitize_fts_query(text_terms)
     fts_ids = set(db.fts_search(conn, text_terms)) if fts_q else None
@@ -453,6 +690,7 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
         sig_by_acc[s["account_id"]].append(s)
 
     geos = [f["value"] for f in facets if f["type"] == "geo"]
+    not_geos = [f["value"] for f in facets if f["type"] == "exclude_geo"]
     prods = {s for f in facets if f["type"] == "product" for s in f["value"]}
     excl = {s for f in facets if f["type"] == "exclude_product" for s in f["value"]}
     verts = {f["value"] for f in facets if f["type"] == "vertical"}
@@ -465,17 +703,27 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
     since = [str(f["value"]) for f in facets if f["type"] == "purchased_since"]
     statuses = {f["value"] for f in facets if f["type"] == "status"}
 
+    # Follow the links of the graph first: place -> customers, product -> buyers, industry -> customers.
+    kg = state.graph
+    found = kg.ids()
+    if geos:
+        found = found & set().union(*(kg.at(g) for g in geos))
+    if not_geos:
+        found = found - set().union(*(kg.at(g) for g in not_geos))
+    if prods:
+        found = found & kg.buyers(prods)
+    if excl:
+        found = found - kg.buyers(excl)
+    if verts:
+        found = found & set().union(*(kg.industry(v) for v in verts))
+    for f in facets:
+        if f["type"] == "exclude_vertical":
+            found = found - kg.industry(f["value"])
+    quiet = max((int(f["value"]) for f in facets if f["type"] == "not_ordered_days"), default=None)
+    overdue = any(f["type"] == "overdue" for f in facets)
+
     rows = []
-    for acc in state.active_accounts():
-        bought = {s["sku"] for s in acc["skus"]}
-        if geos and not any(_geo_match(acc, g) for g in geos):
-            continue
-        if prods and not (prods & bought):
-            continue
-        if excl and (excl & bought):
-            continue
-        if verts and acc["vertical"] not in verts:
-            continue
+    for acc in kg.accounts(only=found):
         if trig and not any(p["kind"] in trig and days_ago(p["date"]) <= 120 for p in acc["public_signals"]):
             continue
         if mins and acc["lifetime_revenue"] < max(mins):
@@ -493,12 +741,17 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
             continue
         if "dormant" in statuses and days_ago(acc["last_order_date"]) <= 180:
             continue
+        if quiet is not None and days_ago(acc["last_order_date"]) <= quiet:
+            continue
+        if overdue and not any(i["payment_status"] == "Overdue" for i in acc["invoices"]):
+            continue
         if "active" in statuses and days_ago(acc["last_order_date"]) > 180:
             continue
         if fts_ids is not None and acc["account_id"] not in fts_ids:
             continue
         sigs = sig_by_acc.get(acc["account_id"], [])
-        evidence = ([s["evidence"][0] for s in acc["skus"] if not prods or s["sku"] in prods][:3]
+        ships = [s for s in acc["ship_to_sites"] if any(g["kind"] not in ("region", "city", "state") and places.matches(g, s["pin"]) for g in geos)]
+        evidence = ([s["ev"] for s in ships][:1] + [s["evidence"][0] for s in acc["skus"] if not prods or s["sku"] in prods][:3]
                     + [t["ev"] for t in open_t][:2] + [p["ev"] for p in acc["public_signals"]][:2])
         rows.append({
             "account_id": acc["account_id"], "name": acc["name"], "region": acc["region"], "city": acc["city"],
@@ -507,7 +760,7 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
             "open_tickets": len(open_t), "signals": len(sigs), "branches": len(acc["gstin_branches"]),
             "top_categories": [c["category"] for c in acc["categories"][:2]],
             "open_pipeline": round(acc["open_rfq_value"] + sum(s["est_value"] for s in sigs), 2),
-            "evidence": evidence,
+            "evidence": evidence, "delivers_here": [{"pin": s["pin"], "area": s["area"], "orders": s["orders"]} for s in ships],
         })
     rows.sort(key=lambda r: -r["revenue"])
     hub: dict[str, dict[str, Any]] = {}
@@ -516,7 +769,7 @@ def territory_query(conn: db.Conn, state: State, query: str = "",
         h["revenue"] += r["revenue"]; h["accounts"] += 1
     hp = sum(1 for r in rows for s in sig_by_acc.get(r["account_id"], []) if s["urgency"].startswith("Immediate") or s["gate"])
     return {
-        "query": query, "facets": facets, "fts_query": fts_q,
+        "query": query, "facets": facets, "ignored": ignored, "fts_query": fts_q,
         "kpis": {"matching_accounts": len(rows), "total_revenue": round(sum(r["revenue"] for r in rows), 2),
                  "high_priority_signals": hp, "open_pipeline": round(sum(r["open_pipeline"] for r in rows), 2)},
         "hub_revenue": sorted(({**h, "revenue": round(h["revenue"], 2)} for h in hub.values()), key=lambda h: -h["revenue"]),
@@ -534,7 +787,7 @@ def territory_summary(conn: db.Conn, state: State) -> dict[str, Any]:
 
 
 # ============================================================================ Workflow 3: Lead Discovery
-KIND_WEIGHT = {"Funding": 1.0, "Enquiry": 0.95, "Tender": 0.9, "Grant": 0.85, "Hiring": 0.8, "Launch": 0.7, "List": 0.3}
+KIND_WEIGHT = {"Funding": 1.0, "Enquiry": 0.95, "Tender": 0.9, "Grant": 0.85, "Hiring": 0.8, "Launch": 0.7, "Import": 0.85, "List": 0.3}
 KEYWORD_FIT = ["jetson", "orin", "lidar", "ros2", "isaac", "drone", "cobot", "6-dof", "edge-ai", "edge ai", "stereo", "perception",
                "soldering", "brushless", "embedded vision", "tensorrt", "deepstream"]
 
@@ -552,16 +805,13 @@ def _budget_from_text(txt: str) -> tuple[float, str]:
 
 
 def discover_leads(state: State) -> dict[str, Any]:
-    active = state.active_accounts()
-    by_vert: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for a in active:
-        by_vert[a["vertical"]].append(a)
+    kg = state.graph
+    active = kg.accounts()
+    by_vert = {v: kg.accounts(only=kg.industry(v)) for v in {a["vertical"] for a in active}}
     max_vert_rev = max((sum(x["lifetime_revenue"] for x in v) / len(v) for v in by_vert.values()), default=1.0)
     leads: list[dict[str, Any]] = []
 
-    for p in state.accounts.values():
-        if p["kind"] != "prospect":
-            continue
+    for p in kg.accounts("prospect"):
         text = " ".join(f"{s['title']} {s['excerpt']}" for s in p["public_signals"]).lower()
         peers = by_vert.get(p["vertical"], [])
         avg = sum(x["lifetime_revenue"] for x in peers) / len(peers) if peers else 0
@@ -570,11 +820,11 @@ def discover_leads(state: State) -> dict[str, Any]:
         best = max(p["public_signals"], key=lambda s: KIND_WEIGHT.get(s["kind"], 0.5) * float(s["confidence"] or 0.6) * _recency(days_ago(s["date"])))
         trig = min(30.0, 30 * KIND_WEIGHT.get(best["kind"], 0.5) * float(best["confidence"] or 0.6) * _recency(days_ago(best["date"]))
                    + 3 * (len(p["public_signals"]) - 1))
-        same_area = [a for a in active if p.get("pin") and a.get("pin") == p["pin"]]
-        same_region = [a for a in active if p["region"] != "Other" and a["region"] == p["region"]]
+        same_area = kg.accounts(only=kg.at_pin(p["pin"], head_office=True)) if p.get("pin") else []
+        same_region = kg.accounts(only=kg.region(p["region"])) if p["region"] != "Other" else []
         hub = min(20.0, 6 * len(same_area) + 1.0 * len(same_region))
         b_txt, b_note = _budget_from_text(text)
-        budget = b_txt or {"Funding": 14, "Tender": 15, "Grant": 12, "Hiring": 10, "Launch": 9, "Enquiry": 12}.get(best["kind"], 6)
+        budget = b_txt or {"Funding": 14, "Tender": 15, "Grant": 12, "Hiring": 10, "Launch": 9, "Import": 14, "Enquiry": 12}.get(best["kind"], 6)
         if not b_note:
             b_note = {"List": "Budget not known", "Enquiry": "They asked for this, budget not known"}.get(best["kind"], f"{best['kind']} news usually means there is a budget")
         look = sorted([a for a in same_region if a["vertical"] == p["vertical"]] or peers, key=lambda a: -a["lifetime_revenue"])[:3]
@@ -646,7 +896,7 @@ def discover_leads(state: State) -> dict[str, Any]:
             if branch_gap:
                 reasoning.append("They also have GSTIN branches in " + ", ".join(b["state_name"] for b in branch_gap) + ".")
             ev = [s["evidence"][0] for s in a["skus"][:2]] + [p["ev"] for p in recent[:1]]
-            ev += [next(s["evidence"][0] for s in u["skus"] if CATALOG[s["sku"]]["category"] == cat) for u in top_users[:2]]
+            ev += [next(s["evidence"][0] for s in u["skus"] if CATALOG.get(s["sku"], {}).get("category") == cat) for u in top_users[:2]]
             ws.append({
                 "lead_id": f"LEAD-W-{a['account_id']}-{re.sub(r'[^A-Z]', '', cat.upper())[:6]}", "type": "Could buy more",
                 "account_id": a["account_id"], "name": a["name"], "vertical": a["vertical"], "region": a["region"],
@@ -690,7 +940,7 @@ def outreach_brief(state: State, lead_id: str) -> dict[str, Any] | None:
         return None
     trig = lead["triggers"][0] if lead["triggers"] else None
     bundle = ", ".join(b["name"] for b in lead["recommended_bundle"])
-    news = trig if trig and trig["kind"] not in ("List", "Enquiry") else None
+    news = trig if trig and trig["kind"] not in ("List", "Enquiry", "Import") else None
     subject = (f"{lead['name']}: congratulations on the {news['kind'].lower()}" if news else f"{lead['name']}: {lead.get('category') or 'robotics and edge AI hardware'} for your team")
     lines = [f"**Subject:** {subject}", "", f"Hi {lead['name'].split(' ')[0]} team,", ""]
     if news:
@@ -727,7 +977,7 @@ def dashboard(conn: db.Conn, state: State) -> dict[str, Any]:
             "open_critical": sum(a["open_critical"] for a in active), "signals": sig["summary"]["total"],
         },
         "trust": {k: m.get(k) for k in ("resolution_trust_score", "pairwise_precision", "pairwise_recall", "pairwise_f1",
-                                        "cluster_purity", "over_merged_clusters", "pending_review_pairs", "flagged_invalid_gstins",
+                                        "cluster_purity", "over_merged_clusters", "self_decided_joined", "self_decided_apart", "flagged_invalid_gstins",
                                         "auto_merged_pairs")},
         "priority_signals": sig["signals"][:6],
         "hub_revenue": sorted(({**h, "revenue": round(h["revenue"], 2)} for h in hub.values()), key=lambda h: -h["revenue"]),

@@ -17,6 +17,7 @@ from datetime import date, datetime
 from typing import Any
 
 from . import database as db
+from . import pins
 from .entity_resolution import normalize_phone
 from .gstin_utils import STATE_CODES, validate_gstin
 from .pipeline import SOURCES, ingest_records
@@ -27,7 +28,8 @@ COMMON_FIELDS = ["external_id", "name", "gstin", "email", "phone", "city", "area
                  "contact_name", "contact_title", "vertical", "website", "event_date"]
 PAYLOAD_FIELDS: dict[str, list[str]] = {
     "CRM_MASTER": ["account_owner", "account_status"],
-    "ERP_GST_INVOICE": ["invoice_no", "amount", "payment_status", "branch", "sku", "item_name", "category", "qty", "line_amount"],
+    "ERP_GST_INVOICE": ["invoice_no", "amount", "payment_status", "branch", "sku", "item_name", "category", "qty", "line_amount", "hsn",
+                        "ship_city", "ship_area", "ship_pin"],
     "SUPPORT_TICKET": ["ticket_no", "severity", "status", "category", "subject"],
     "WEB_RFQ": ["rfq_no", "status", "est_value", "channel", "sku", "item_name", "qty"],
     "PUBLIC_EVIDENCE": ["kind", "title", "excerpt", "url", "confidence"],
@@ -67,6 +69,10 @@ SYNONYMS: dict[str, list[str]] = {
     "category": ["category", "product category", "issue category", "type"],
     "qty": ["qty", "quantity", "units"],
     "line_amount": ["line amount", "line total", "item amount"],
+    "hsn": ["hsn", "hsn code", "hsn sac", "hsn sac code", "sac", "sac code", "harmonized code"],
+    "ship_city": ["ship to city", "shipping city", "delivery city", "consignee city"],
+    "ship_area": ["ship to", "ship to address", "shipping address", "delivery address", "consignee address"],
+    "ship_pin": ["ship to pin", "ship to pincode", "ship pin", "shipping pin", "shipping pincode", "shipping zip", "delivery pin", "delivery pincode", "consignee pin"],
     "ticket_no": ["ticket", "ticket no", "ticket id", "ticket number", "case", "case id"],
     "severity": ["severity", "priority"],
     "status": ["status", "state of ticket", "ticket status", "rfq status", "stage"],
@@ -89,7 +95,7 @@ STATE_BY_NAME.update({"karnataka": "29", "maharashtra": "27", "telangana": "36",
                       "gujarat": "24", "kerala": "32", "west bengal": "19"})
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d-%b-%Y", "%d %b %Y", "%d-%b-%y", "%Y/%m/%d",
-                "%m/%d/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M")
+                "%m/%d/%Y", "%d/%m/%y", "%d-%m-%y", "%d.%m.%y", "%d %B %Y", "%d-%B-%Y", "%d %b %y", "%b %d, %Y", "%B %d, %Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M")
 SEVERITIES = {"critical": "Critical", "p1": "Critical", "urgent": "Critical", "high": "High", "p2": "High",
               "medium": "Medium", "normal": "Medium", "p3": "Medium", "low": "Low", "p4": "Low"}
 TICKET_STATUS = {"open": "Open", "new": "Open", "in progress": "In Progress", "pending": "In Progress", "on hold": "In Progress",
@@ -233,7 +239,7 @@ def parse_date(v: str) -> str | None:
         return None
     for fmt in DATE_FORMATS:
         try:
-            return datetime.strptime(v[:19], fmt).date().isoformat()
+            return datetime.strptime(v[:24] if "%B" in fmt else v[:19], fmt).date().isoformat()
         except ValueError:
             continue
     try:  # Excel serial dates
@@ -357,6 +363,15 @@ def normalise_row(source: str, row: dict[str, str], mapping: dict[str, str]) -> 
             payload["lines"] = [{"sku": (get("sku") or get("item_name"))[:64].upper(), "name": (get("item_name") or get("sku"))[:200],
                                  "qty": qty, "amount": line_amt if line_amt is not None else (amt or 0.0),
                                  "category": get("category") or None}]
+            hsn = re.sub(r"\D", "", get("hsn"))
+            if hsn:
+                payload["lines"][0]["hsn"] = hsn[:8]
+                if len(hsn) not in (4, 6, 8):
+                    warnings.append(f"HSN/SAC code should have 4, 6 or 8 digits: {get('hsn')[:20]}")
+        if get("ship_pin") or get("ship_city") or get("ship_area"):
+            payload["ship_to"] = {"city": get("ship_city") or None, "area": get("ship_area")[:200] or None, "pin": pins.clean(get("ship_pin"))}
+            if get("ship_pin") and not payload["ship_to"]["pin"]:
+                warnings.append(f"Delivery PIN not understood: {get('ship_pin')[:20]}")
         if amt is not None:
             payload["amount"] = amt
         elif not payload.get("lines"):

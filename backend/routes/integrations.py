@@ -120,7 +120,7 @@ def ingest(req: IngestRequest, request: Request, user: User = Depends(require("r
     audit.record(conn, "ingest.sandbox", user, entity_type="import_batch", entity_id=bid,
                  after={"records": [i["record_id"] for i in inserted], "preset": req.preset}, ip=client_ip(request))
     return {"ingested": results, "metrics_before": before_metrics, "metrics_after": st.metrics, "signals_fired": fired,
-            "affected_accounts": sorted(a for a in affected if a), "batch_id": bid}
+            "affected_accounts": sorted(a for a in affected if a), "batch_id": bid, "update": db.get_meta(conn, "last_update")}
 
 
 # ============================================================================ file imports

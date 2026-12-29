@@ -174,6 +174,9 @@ def baselines(recs: list[dict[str, Any]]) -> dict[str, list[list[str]]]:
     }
 
 
+SENZING_SIZE = 440  # stays under the 500 records of Senzing's free licence
+
+
 def _score(clusters: list[list[str]], labels: dict[str, str]) -> dict[str, Any]:
     m = evaluate(clusters, labels)  # type: ignore[arg-type]
     return {"match_rate": m["pairwise_recall"], "false_merge_rate": round(1 - m["pairwise_precision"], 4), "f1": m["pairwise_f1"], "mixed_accounts": m["over_merged_clusters"], "accounts": len(clusters)}
@@ -222,7 +225,7 @@ def run(seed: int = 26, records: int = 1500, er_config: dict[str, float] | None 
     review_links: dict[frozenset[int], dict[str, Any]] = {}
     for p in res["pairs"]:
         a, b = where[p["rec_a"]], where[p["rec_b"]]
-        if a != b and p["band"] in ("review", "conflict"):
+        if a != b and p["band"] in ("apart", "conflict"):
             k = frozenset((a, b))
             if k not in review_links or p["score"] > review_links[k]["score"]:
                 review_links[k] = p
@@ -236,7 +239,7 @@ def run(seed: int = 26, records: int = 1500, er_config: dict[str, float] | None 
             p = q or pair.get((a, b) if a < b else (b, a))
             lone = len(clusters[h]) == 1 and ident[h]["confidence"] < confidence.LIKELY
             missed.append({"kind": "missed match", "case": case_of[e], "a": brief(a), "b": brief(b), "score": p["score"] if p else None, "records": len(clusters[h]), "reasons": [x for x in p["reasons"] if x["weight"]] if p else [],
-                           "flagged": bool(q) or lone, "flag": "Waiting in the review queue" if q else f"Left alone and shown as {ident[h]['level']}" if lone else "Not flagged"})
+                           "flagged": bool(q) or lone, "flag": "Kept apart, shown as a possible link" if q else f"Left alone and shown as {ident[h]['level']}" if lone else "Not flagged"})
 
     cases = []
     for k, text in CASES.items():
@@ -247,12 +250,12 @@ def run(seed: int = 26, records: int = 1500, er_config: dict[str, float] | None 
         pure = sum(1 for e in ents if all(len({labels[r] for r in clusters[i]}) == 1 for i in by_entity[e]))
         cases.append({"case": k, "about": text, "companies": len(ents), "whole": round(whole / len(ents), 4), "clean": round(pure / len(ents), 4)})
     curve = []
-    if sweep:
+    if sweep and res["engine"] != "Senzing":  # Senzing has no threshold to move
         for th in (0.60, 0.66, 0.72, 0.78, 0.84, 0.90):
             cl = resolve(recs, (), {**(er_config or {}), "auto_merge": th})["clusters"] if th != res["config"]["auto_merge"] else clusters
             curve.append({"threshold": th, **_score(cl, labels)})
     errors = sorted(wrong, key=lambda x: x["flagged"]) + sorted(missed, key=lambda x: (x["flagged"], -(x["score"] or 0)))
-    return {"seed": seed, "records": len(recs), "companies": len(case_of), "seconds": round(took, 2), "compared": res["blocking"]["candidate_pairs"], "possible": res["blocking"]["naive_pairs"],
+    return {"engine": res["engine"], "seed": seed, "records": len(recs), "companies": len(case_of), "seconds": round(took, 2), "compared": res["blocking"]["candidate_pairs"], "possible": res["blocking"]["naive_pairs"],
             "ours": _score(clusters, labels), "baselines": [{"name": k, **_score(v, labels)} for k, v in baselines(recs).items()], "cases": cases, "curve": curve, "calibration": calibration, "threshold": res["config"]["auto_merge"],
             "errors": {"wrong_merges": len(wrong), "missed": len(missed), "flagged": sum(x["flagged"] for x in errors), "total": len(errors), "items": errors[:60]},
             "review_queue": len(review_links)}

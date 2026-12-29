@@ -19,7 +19,7 @@ export interface PinInfo {
   status: 'ok' | 'conflict' | 'unlisted' | 'missing'; pin: string | null; note?: string; district?: string; state?: string
   suggestions?: { pin: string; district: string | null; state: string | null; confidence: number; why: string[] }[]
 }
-export interface Match { account_id: number; kind: string; name: string; vertical: string; area: string | null; city: string | null; pin: string | null; revenue: number; confidence: number; level: Level; why: string[] }
+export interface Match { account_id: number; kind: string; name: string; vertical: string; area: string | null; city: string | null; pin: string | null; revenue: number; confidence: number; level: Level; why: string[]; from?: { records: number; joined: number | null; systems: number; last_seen: string | null; evidence: string[] } }
 export interface Answer {
   query: string; read_as: string; status: 'found' | 'maybe' | 'unknown'; headline: string; matches: Match[]; also?: Match[]; checked: string[]; settle: string | null
   pin?: PinInfo; evidence?: string; new_branch?: boolean; new_contact?: boolean; facets?: { label: string }[]
@@ -31,7 +31,8 @@ export interface Snapshot {
   identity: { confidence: number; level: Level; why: string }; pin_check: PinInfo
   pin_issues: { ev: string; pin: string; status: string; note: string; suggestion: { pin: string; why: string[]; confidence: number } | null }[]
   unknown: string[]; stage: Stage; action: Action | null; say: { text: string; evidence: string[] }; ask: { text: string; evidence: string[] }[]; avoid: { text: string; evidence: string[] }; facts: Fact[]
-  browsing: { when: string; days: number; device: string | null; items: { sku: string; name: string; views: number; seconds: number }[]; cart_value: number; confidence: number; reason: string }[]
+  browsing: { when: string; days: number; device: string | null; items: { sku: string; name: string; views: number; seconds: number }[]; cart_value: number; confidence: number; reason: string; searches?: string[]; browser?: string | null }[]
+  delivers_to?: { pin: string; city: string | null; area: string | null; orders: number; last: string; ev: string }[]
   bought: { sku: string; name: string; qty: number; orders: number; ev: string }[]; cycles: { name: string; gap: number; due_in: number }[]
   open_tickets: { no: string; severity: string; subject: string; days: number; ev: string }[]; waiting: { no: string; status: string; days: number; value: number; ev: string }[]
   contacts: { name: string; title: string | null; email: string; ev: string }[]; news: { kind: string; title: string; date: string; ev: string }[]; quotes: { id: number; quote_no: string; status: string; total: number }[]

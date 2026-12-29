@@ -17,9 +17,12 @@ export interface Signal {
   est_value: number; urgency: string; confidence: number; account_id: number; account_name: string; region: string
   vertical: string; health: number; gate: string | null; gate_evidence: string[]; gate_detail?: string
   feedback?: { status: string; note: string | null; at: string; by: string | null; outcome_value: number | null } | null
-  inference?: string
+  inference?: string; peers?: { account_id: number; name: string }[]
 }
-export interface Invoice { ev: string; record_id: string; invoice_no: string; date: string; amount: number; payment_status: string; gstin: string; branch: string; lines: { sku: string; name: string; qty: number; amount: number }[] }
+export interface Invoice { ev: string; record_id: string; invoice_no: string; date: string; amount: number; payment_status: string; gstin: string; branch: string; lines: { sku: string; name: string; qty: number; amount: number; hsn?: string | null }[]
+  bill_to?: Address | null; ship_to?: Address | null }
+export interface Address { city: string | null; area: string | null; pin: string | null; state_code?: string | null }
+export interface UpdateReport { mode: 'incremental' | 'full'; reason: string | null; new_records: number; records_regrouped: number; records_total: number; customers_rebuilt: number; customers_total: number; ms: number }
 export interface Ticket { ev: string; record_id: string; ticket_no: string; date: string; severity: string; status: string; category: string; subject: string; contact?: string }
 export interface Rfq { ev: string; record_id: string; rfq_no: string; date: string; status: string; items: { sku: string; name: string; qty: number }[]; est_value: number; channel?: string; email?: string }
 export interface PublicSignal { ev: string; record_id: string; kind: string; date: string; title: string; excerpt: string; url: string; confidence: number }
@@ -52,10 +55,10 @@ export interface Facet { type: string; value: unknown; label: string }
 export interface TerritoryRow {
   account_id: number; name: string; region: string; city: string; area: string; pin: string; state_code: string; vertical: string
   revenue: number; last_order: string | null; health: number; open_tickets: number; signals: number; branches: number
-  top_categories: string[]; open_pipeline: number; evidence: string[]
+  top_categories: string[]; open_pipeline: number; evidence: string[]; delivers_here?: { pin: string; area: string | null; orders: number }[]
 }
 export interface TerritoryResult {
-  query: string; facets: Facet[]; fts_query: string
+  query: string; facets: Facet[]; ignored?: string[]; fts_query: string
   kpis: { matching_accounts: number; total_revenue: number; high_priority_signals: number; open_pipeline: number }
   hub_revenue: { region: string; revenue: number; accounts: number }[]; rows: TerritoryRow[]
 }
@@ -70,14 +73,14 @@ export interface Lead {
 export interface Metrics {
   pairwise_precision: number; pairwise_recall: number; pairwise_f1: number; cluster_purity: number; over_merged_clusters: number
   under_merged_entities: number; true_pairs: number; predicted_pairs: number; true_positive_pairs: number; labeled_records: number
-  auto_merged_pairs: number; pending_review_pairs: number; manual_approved_pairs: number; manual_rejected_pairs: number
+  auto_merged_pairs: number; self_decided_joined: number; self_decided_apart: number; manual_approved_pairs: number; manual_rejected_pairs: number
   flagged_invalid_gstins: number; bridge_edges_pruned: number; pan_conflict_splits: number; raw_records: number; clusters: number
   resolved_accounts: number; prospects: number; unresolved_fragments: number; resolution_trust_score: number; valid_gstins: number
   blocking: { blocks: number; candidate_pairs: number; naive_pairs: number }
   thresholds: { auto_merge: number; review_min: number; bridge_prune_below: number }
   negative_trap_checks: { checked: number; violations: number; by_case: Record<string, { pairs: number; satisfied: number }> }
   pruned_edges?: { rec_a: string; rec_b: string; score: number; reason: string; detail: string }[]
-  er_config?: Record<string, number>; conflict_pairs?: number; evaluation_note?: string
+  engine?: string; engine_note?: string | null; er_config?: Record<string, number>; conflict_pairs?: number; evaluation_note?: string
 }
 
 export interface RecSummary { record_id: string; ev: string; source: string; name: string | null; gstin: string | null; email: string | null; phone: string | null; city: string | null; pin: string | null; account_id: number | null; account_name: string | null; account_kind: string | null }
