@@ -4,7 +4,7 @@ Team Matrix, PS-01 "Customer Knowledge Graph", Think Robotics.
 
 Upload company data in Excel. SUTRA joins the records that belong to one company, shows everything known about each customer, works out what they are building and which parts are missing, warns when they go quiet, and finds new companies to call. Every answer opens the record it came from.
 
-**Watch first:** [docs/SUTRA_Demo.mp4](docs/SUTRA_Demo.mp4) is a four-minute demo with voice and captions.
+**Watch first:** [docs/SUTRA_Demo.mp4](docs/SUTRA_Demo.mp4) is a three-minute demo with voice and captions.
 
 **Read first:** [docs/SUTRA_Guide.pdf](docs/SUTRA_Guide.pdf) explains every algorithm, the test results, a five-minute demo and the limits.
 

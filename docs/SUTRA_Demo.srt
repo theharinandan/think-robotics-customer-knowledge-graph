@@ -1,87 +1,87 @@
 1
-00:00:00,000 --> 00:00:09,295
+00:00:00,000 --> 00:00:07,413
 SUTRA by Team Matrix. This is the working app, running on synthetic sample data.
 
 2
-00:00:09,346 --> 00:00:27,968
+00:00:07,469 --> 00:00:21,943
 Customer data sits in five places, so the same company appears many times, under different spellings.
 
 3
-00:00:28,021 --> 00:00:38,825
+00:00:21,994 --> 00:00:30,328
 SUTRA finds the records that belong together. Here, 238 records are really just 62 companies.
 
 4
-00:00:38,879 --> 00:01:00,866
+00:00:30,379 --> 00:00:49,476
 ₹4.38 crore sold to 48 customers. ₹6.85 lakh in missing robot parts. ₹3.73 crore in likely next needs. One customer gone quiet.
 
 5
-00:01:00,918 --> 00:01:08,752
+00:00:49,529 --> 00:00:55,529
 The lists tell a salesperson whom to call, what to offer, and what to fix first.
 
 6
-00:01:08,920 --> 00:01:18,453
+00:00:55,720 --> 00:01:03,598
 Record merging: Vayu arrives as 13 records, in 3 spellings.
 
 7
-00:01:18,503 --> 00:01:28,362
+00:01:03,655 --> 00:01:11,678
 The same PAN inside the GST number is the strongest clue.
 
 8
-00:01:28,418 --> 00:01:42,551
+00:01:11,731 --> 00:01:23,467
 No tax number? Web domain, name and place add up to 0.94 points. 0.72 is needed to join.
 
 9
-00:01:42,611 --> 00:01:49,477
+00:01:23,521 --> 00:01:28,636
 A misspelt name with few clues goes to a trained model.
 
 10
-00:01:49,531 --> 00:01:57,976
+00:01:28,691 --> 00:01:35,384
 Two different valid PANs are never joined. Every decision can be checked.
 
 11
-00:01:58,160 --> 00:02:04,005
+00:01:35,560 --> 00:01:40,443
 Each company appears once, with all its records joined.
 
 12
-00:02:04,057 --> 00:02:13,934
+00:01:40,495 --> 00:01:48,461
 One page: what they build, what they bought, and what they will probably need next.
 
 13
-00:02:13,995 --> 00:02:26,696
+00:01:48,519 --> 00:01:59,106
 Before the call, it warns about an open complaint and an overdue invoice.
 
 14
-00:02:26,761 --> 00:02:33,697
+00:01:59,160 --> 00:02:04,841
 Every fact has an evidence number that opens the original record.
 
 15
-00:02:33,840 --> 00:02:43,535
+00:02:05,000 --> 00:02:12,927
 Robot view: what is each customer building?
 
 16
-00:02:43,587 --> 00:02:55,548
+00:02:12,979 --> 00:02:22,841
 Orbitron bought computers and laser scanners: probably a warehouse robot.
 
 17
-00:02:55,599 --> 00:03:07,092
+00:02:22,898 --> 00:02:32,930
 They never bought a camera from us. 5 of 7 other customers building this robot did.
 
 18
-00:03:07,150 --> 00:03:16,454
+00:02:32,983 --> 00:02:40,616
 One click prepares the GST quote: 12 cameras, ₹2.27 lakh before tax.
 
 19
-00:03:16,516 --> 00:03:26,329
+00:02:40,671 --> 00:02:48,321
 Other tools tell you what a customer bought. SUTRA tells you what they are building, and what they have not bought from you yet.
 
 20
-00:03:26,480 --> 00:03:39,793
+00:02:48,480 --> 00:02:58,710
 Next needs: 144 suggestions, each with a reason and the records behind it.
 
 21
-00:03:39,848 --> 00:03:54,215
+00:02:58,766 --> 00:03:11,131
 Customers leaving: Ashwa orders about every 96 days, and has now been silent for 170.
 
 22
-00:03:54,271 --> 00:04:02,775
+00:03:11,188 --> 00:03:18,004
 Scattered records become one clear customer, and one clear next sale.
