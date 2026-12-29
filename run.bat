@@ -5,6 +5,8 @@ cd /d "%~dp0"
 title SUTRA
 if "%PORT%"=="" set PORT=8000
 if "%SUTRA_HOST%"=="" set SUTRA_HOST=127.0.0.1
+rem Use SUTRA's own matching rules even where Senzing is installed: the Record merging screen shows only their clues.
+if "%SUTRA_ENGINE%"=="" set SUTRA_ENGINE=rules
 
 if not exist backend\main.py goto not_extracted
 
